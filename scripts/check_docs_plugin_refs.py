@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Fail if shipped docs reference plugins/roles missing from the collection artifact.
 
 Builds (or reuses) the collection tarball, then compares ``:ansplugin:`` FQCNs and

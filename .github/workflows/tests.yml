@@ -225,8 +225,12 @@ jobs:
       - nested-aws-playbook-fqcns
     runs-on: ubuntu-latest
     steps:
+      # Assert every needed job (including sanity/build-import). A missing
+      # context here would let all_green pass while a required matrix failed.
       - run: >-
           python -c "assert 'failure' not in set([
+          '${{ needs.build-import.result }}',
+          '${{ needs.sanity.result }}',
           '${{ needs.unit-galaxy.result }}',
           '${{ needs.ansible-lint.result }}',
           '${{ needs.ansible-doc-hub-import.result }}',
