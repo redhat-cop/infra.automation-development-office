@@ -7,3 +7,5 @@ bugfixes:
     ``scripts/check_nested_aws_playbook_fqcns.py`` so partner certification
     ansible-test sanity ``shebang`` passes. Wired certification workflow
     ``AH_TOKEN`` to the existing ``AUTOMATION_HUB_TOKEN`` repository secret.
+    The ``all_green`` job now asserts ``sanity`` and ``build-import`` results
+    as well, so a failed matrix cannot leave the aggregate green.
