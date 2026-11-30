@@ -53,10 +53,12 @@ jobs:
         community.grafana freeipa.ansible_freeipa infra.aap_configuration
         infra.aap_utilities infra.controller_configuration
         infra.rhacs_configuration kubernetes.core
-    # Uncomment the lines below if you have 'automation-hub: true' and need to install collections from Red Hat Ansible Automation Hub.
-    # This requires setting a repository secret called 'AH_TOKEN' which value contains a Red Hat Ansible Automation Hub token.
-    # secrets:
-    #   AH_TOKEN: ${{ secrets.AH_TOKEN }}
+    # Partner cert needs Hub for collection-deps that are not on public Galaxy
+    # (for example infra.aap_configuration -> ansible.platform). The reusable
+    # workflow expects the secret name AH_TOKEN; this repo stores the token as
+    # AUTOMATION_HUB_TOKEN (same secret used by tests.yml / main.yml).
+    secrets:
+      AH_TOKEN: ${{ secrets.AUTOMATION_HUB_TOKEN }}
 
   certification:
     name: Certification

@@ -369,16 +369,25 @@ Concurrency cancels in-progress runs for the same PR branch or git ref (so overl
 
 | Input | Value | Reason |
 | --- | --- | --- |
-| Reusable workflow pin | `certification-reusable.yml@v5.0.0` | Supply-chain pin; Dependabot opens PRs when new tags are released |
+| Reusable workflow pin | `certification-reusable.yml@v7.0.0` | Supply-chain pin; Dependabot opens PRs when new tags are released |
 | `ansible-core-version` | `2.18.0` | Compatible with `requires_ansible: ">=2.17.0"` (workflow default is `2.16.0`) |
 | `collection-deps` | Collections listed in [`galaxy.yml`](https://github.com/redhat-cop/infra.automation-development-office/blob/main/galaxy.yml) | Sanity tests do not install `galaxy.yml` dependencies automatically |
+| `AH_TOKEN` secret | `${{ secrets.AUTOMATION_HUB_TOKEN }}` | Required so cert can install Hub-only transitive deps (for example `ansible.platform`) |
 
 Unsupported sanity branches are skipped from `meta/runtime.yml` (`requires_ansible`).
 Do not set `skip-sanity-versions` unless you need to override that auto-detection.
 
 Certified Automation Hub collections are still omitted from `galaxy.yml` so public Galaxy
-installs do not fail. Leave `automation-hub` unset unless you also pass `AH_TOKEN`
-(this repository's existing secret is `AUTOMATION_HUB_TOKEN`).
+installs do not fail. The certification reusable workflow receives `AH_TOKEN` mapped from
+this repository's `AUTOMATION_HUB_TOKEN` secret. The same secret feeds PR `sanity` /
+`unit-galaxy` via `ANSIBLE_GALAXY_SERVER_CERTIFIED_TOKEN` in `tests.yml`. Keep it set in
+repo Actions secrets; fork PRs do not receive repository secrets, so those jobs can fail
+dependency resolution until the PR is from a branch in this repo (or a maintainer re-runs
+with secrets available).
+
+CI helper scripts under `scripts/check_*.py` are invoked as `python scripts/...` and must
+not use a `#!/usr/bin/env python3` shebang — ansible-test sanity `shebang` rejects
+non-module shebangs when the partner certification checker runs against the checkout.
 
 Dependabot is configured in [`.github/dependabot.yml`](https://github.com/redhat-cop/infra.automation-development-office/blob/main/.github/dependabot.yml) for the
 `github-actions` ecosystem on a weekly schedule so the certification workflow pin stays

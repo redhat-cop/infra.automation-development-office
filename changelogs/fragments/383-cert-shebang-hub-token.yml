@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    CI - Removed ``#!/usr/bin/env python3`` shebangs from
+    ``scripts/check_ansible_doc_hub_import.py``,
+    ``scripts/check_docs_plugin_refs.py``, and
+    ``scripts/check_nested_aws_playbook_fqcns.py`` so partner certification
+    ansible-test sanity ``shebang`` passes. Wired certification workflow
+    ``AH_TOKEN`` to the existing ``AUTOMATION_HUB_TOKEN`` repository secret.
