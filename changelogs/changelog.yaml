@@ -4142,3 +4142,205 @@ releases:
     - rhbk-oauth-inherit-connection.yml
     - rhel-stig-cac-audit-first.yml
     release_date: '2026-11-20'
+  2.2.0:
+    changes:
+      bugfixes:
+      - CI - Add ``scripts/check_ansible_doc_hub_import.py`` and an ``Ansible-doc
+        Hub Import Check`` job that builds the collection and runs ``ansible-doc``
+        without ``amazon.aws`` installed.
+      - CI - Removed ``#!/usr/bin/env python3`` shebangs from ``scripts/check_ansible_doc_hub_import.py``,
+        ``scripts/check_docs_plugin_refs.py``, and ``scripts/check_nested_aws_playbook_fqcns.py``
+        so partner certification ansible-test sanity ``shebang`` passes. Wired certification
+        workflow ``AH_TOKEN`` to the existing ``AUTOMATION_HUB_TOKEN`` repository
+        secret. The ``all_green`` job now asserts ``sanity`` and ``build-import``
+        results as well, so a failed matrix cannot leave the aggregate green.
+      - bootstrap_controller - The OpenShift Virt job-template defaults are read through
+        Ansible instead of a raw YAML read, so Vault references resolve.
+      - bootstrap_generate_env_vars - The RHBK ``ldap_config`` vault template no longer
+        ships a bind credential; the Preflight federation bind password fills it.
+        The gateway-auth and onboard-Keycloak steps no longer overwrite an encrypted
+        ``aap_vault.yml``.
+      - bootstrap_generate_playbook_repo - Fixed Bootstrap failing at ``Commit generated
+        files`` with ``CREDENTIAL GATE ... configs/controller_projects.yml plaintext-topology
+        scm_url`` on runs that do not use AAP. The rendered project config carried
+        the Git URL in plaintext, and the pass that routes Controller config topology
+        into Vault only ran for AAP-enabled runs, after the commit. The role now runs
+        the same ``topology_freeze_configs.yml`` pass right after it renders the file,
+        so the committed file holds only a Vault reference.
+      - bootstrap_generate_playbook_repo - The OpenShift Virt provision seed computes
+        its effective gateway and DNS servers under their own variable names, because
+        a blank survey answer is an extra variable that ``set_fact`` cannot replace.
+      - bootstrap_generate_playbook_repo - The VPN access seed playbook no longer
+        ships a default user password (it uses ``vault_lab_user_password`` or the
+        request and stops with a message when neither exists), and the LDAP modify
+        seed no longer ships a Directory Manager bind password (it uses ``vault_ldap_bind_password``)
+        and no longer logs the bind arguments.
+      - bootstrap_generate_playbook_repo - The credential gate no longer treats ``changeme``,
+        ``change-me``, ``password123`` or ``passw0rd`` as synthetic markers, and it
+        recognises camelCase credential keys such as ``userPassword`` and ``bindCredential``.
+      - bootstrap_generate_playbook_repo - ``ado-provision-openshift-virt-vm-bootstrap.yml``
+        rendered an empty ``cloud_init_network_data`` as a newline (or ``None``, depending
+        on the Ansible version) when no static IP was set. The DHCP case is now an
+        explicit empty string; the static text is unchanged.
+      - bootstrap_generate_playbook_repo - ``local_components.py`` takes the Vault
+        password file from ``ANSIBLE_VAULT_PASSWORD_FILE`` instead of a ``.vault_pass``
+        inside the repository.
+      - collection packaging - Ship ``.ansible-lint`` in the collection tarball (removed
+        from ``build_ignore``) so Automation Hub / partner certification can apply
+        the production profile and exclude paths. Exclude role-level ``roles/*/tests``
+        scaffolding and local editor/hook dirs (``.cursor``, ``.claude``, ``.githooks``)
+        from the build; CI continues to use collection ``tests/`` and ``extensions/molecule``.
+      - 'ec2_ami_copy - Inline AWS auth/region documentation instead of ``extends_documentation_fragment:
+        amazon.aws.*`` so ``ansible-doc`` succeeds during Hub import when those fragments
+        are not installed. Documented options/aliases/env fallbacks align with amazon.aws
+        8.x ``aws_argument_spec``.'
+      - install_aap - License activation after an install now targets the route of
+        the platform that run installed. It used the configured AAP hostname first,
+        which can be a different, already-existing AAP, so ``Wait for Controller config
+        API before license activation`` retried against the wrong host for five minutes
+        and failed. License-only runs still use the configured hostname.
+      - 'install_aap - ``Wait for Controller config API before license activation``
+        reported only ``attempts: 30, censored`` because of ``no_log``. The failure
+        now names the host, the last HTTP status and whether the installed platform
+        or the configured hostname was used. The admin password is never printed.'
+      - install_aap - ``infra.aap_utilities.aap_ocp_install`` detects the AAP 2.7
+        gateway with one ``GET <route>/api/`` and no retry. When the gateway had not
+        identified itself yet, the role waited for controller/hub/EDA routes that
+        2.7 does not create and failed an install that had succeeded, and a requested
+        license (``rhn``/``manifest``) made that failure fatal. The rescue now re-checks
+        the gateway ``/api/`` with retries (``install_aap_gateway_recheck_retries``
+        and ``install_aap_gateway_recheck_delay``), accepts the install when it answers
+        as an AAP gateway, and continues to the license step. If the gateway never
+        answers, it fails with the route and a pointer to the platform status.
+      - install_dirsrv - The smoke-test user no longer gets a fixed password. It uses
+        ``dirsrv.test_user_password`` or a password generated for the run, and the
+        rendered LDIF is removed from the pod and the controller.
+      - molecule - Removed the committed ``.vault_pass`` and ``.vault-pass`` files
+        and the unused encrypted ``group_vars/all/vault.yml`` from the ``integration_rhel_services_management``
+        and ``ocp_htpasswd_admin`` scenarios. ``ocp_htpasswd_admin`` takes ``ANSIBLE_VAULT_PASSWORD_FILE``
+        from the environment.
+      - molecule - Scenario fixtures and docs no longer carry realistic passwords
+        (``redhat123``, ``knuckle``, ``changeme``, ``StrongAdminPassword123!``, ``QuayFormPass1``).
+        Fixture values are marked ``SYNTHETIC`` and the htpasswd scenario reads ``MOLECULE_HTPASSWD_PASS``
+        from the environment.
+      - ocp_dev_hub / bootstrap_generate_env_vars - ``dev_hub_backend_secret`` no
+        longer defaults to ``changeme-backend-secret``. The role reuses the value
+        in ``rhdh-secrets`` or generates one.
+      - ocp_quay - The PostgreSQL password and ``DATABASE_SECRET_KEY`` are no longer
+        shipped as ``quaypass`` / ``changeme-secret-key``. They are supplied (``ocp_quay_db_password``
+        / ``ocp_quay_database_secret_key``), read from the ``quay-db-credentials``
+        Secret, adopted from an earlier install's ``quay-config-secret``, or generated
+        once. The StatefulSet reads the password through ``secretKeyRef``. An existing
+        database whose password cannot be found stops the run with a clear message
+        instead of being re-keyed.
+      - plugins/filter - Add ansible-doc sidecar YAML for ``tls_first_pem_trust_bundle``,
+        ``tls_pem_looks_like_certificate``, ``tls_split_pem_certificates``, and ``tls_trust_bundle_from_secret``
+        so Automation Hub import can render filter documentation. Piped inputs use
+        ``_input``; ``tls_first_pem_trust_bundle`` documents variadic positional candidates;
+        ``tls_trust_bundle_from_secret`` clarifies leaf-only vs self-signed CA handling.
+      doc_changes:
+      - docs - Remove collection-template RST scaffolding for plugins/roles that are
+        not in the collection, and regenerate ``docs/collections/`` with antsibull-docs
+        so indexes match real plugins. Add ``scripts/check_docs_plugin_refs.py`` (CI)
+        so the built artifact cannot reintroduce docs that reference missing plugins
+        or roles.
+      - ocp_virtualization - Removed a duplicated "Two job templates, one playbook
+        and role" section and documented how Self Service is enforced and where that
+        stops.
+      major_changes:
+      - bootstrap_controller - The generated ``configs/controller/*.yml`` are frozen
+        the same way (references in the file, values in ``aap_vault.yml`` under ``vault_topology_cfg_*``),
+        and the OpenShift Virt job template ships blank gateway, DNS, static IP and
+        IP range survey defaults. The generated provision playbook falls back to the
+        encrypted environment defaults when the survey answer is blank. Re-run Bootstrap
+        with Override all to update an existing repository.
+      - bootstrap_generate_env_vars - Internal hostnames, domains, API URLs, application
+        endpoints, SMTP relays, IP addresses and LDAP base DNs in the generated ``group_vars/all/<env>/``
+        files are now stored in the encrypted vault files by default. The plaintext
+        ``vars_*.yml`` keep every variable name and hold a ``vault_topology_*`` reference,
+        so roles and generated playbooks work unchanged on Controller and standalone.
+        Set ``generate_env_vars_encrypt_topology`` to ``false`` (or Preflight ``vault.encrypt_topology``)
+        to keep them readable.
+      minor_changes:
+      - "bootstrap_controller - Added the job template ``ADO | Create VM \u2014 Self
+        Service``. It runs the same provision playbook and ``ocp_virtualization``
+        role as ``ADO | Provision OpenShift Virt VM`` (the Advanced template, unchanged),
+        with a short survey: project, VM name, approved image, approved size (Small,
+        Medium, Large) and start. Launch-time variables are off. The template is generated
+        only when the OpenShift Virt self-service policy is enabled with at least
+        one image, size and project."
+      - bootstrap_controller - The raw Git push steps (vars-only, pre-apply and post-configs)
+        now run the credential gate after staging and on the commit.
+      - bootstrap_generate_env_vars - Added ``ado_topology.py`` with ``audit``, ``audit-configs``,
+        ``status``, ``thaw``, ``freeze``, ``freeze-configs`` and ``migrate`` commands.
+        It never prints a topology value and never rewrites Git history.
+      - bootstrap_generate_env_vars - ``component_config.openshift_virt.self_service``
+        is normalized into ``openshift_virt_self_service_policy`` in ``vars_openshift_virt.yml``
+        (approved images, sizes, projects and the defaults for storage, network, root
+        disk and login). It is written only when preflight supplies it.
+      - bootstrap_generate_playbook_repo - Added a credential gate (``ado_credential_gate.py``)
+        that blocks credential file names, private keys, token patterns and literal
+        secrets. It runs after ``git add -A`` and before the commit, and against ``HEAD``
+        before ``git push``. The generated repository also gets ``.githooks/pre-push``
+        and the gate.
+      - bootstrap_generate_playbook_repo - The ``.gitignore`` block now always lists
+        ``.vault_pass``, ``.vault-pass``, ``tmp-ado-preflight-*.json`` and the existing
+        plaintext preflight patterns, in every git mode.
+      - bootstrap_generate_playbook_repo - The credential gate reports ``plaintext-topology``
+        for internal hostnames, endpoints, addresses and address ranges left in plaintext
+        ``group_vars`` or ``configs`` (``repo`` profile). An environment named ``test``
+        or ``molecule`` is no longer exempt; only a test directory above ``group_vars``/``configs``
+        is. The detection rules are shipped as ``.githooks/ado_topology_rules.py``.
+      - bootstrap_generate_playbook_repo - ``ado-provision-openshift-virt-vm-bootstrap.yml``
+        serves both templates. In Self Service mode the role values come from the
+        policy and a pre-task refuses any value outside it, including values passed
+        as extra variables. A read-only ResourceQuota check refuses a size the project
+        quota clearly cannot hold. Advanced mode resolves values exactly as before.
+      - playbooks/aws - Keep nested ``playbooks/aws/<service>/`` layout; document
+        that ansible-core >= 2.17 resolves dotted FQCNs such as ``infra.automation_development_office.aws.ec2.ado_ec2_instance_*``.
+        Hub import noise for those FQCNs and for Contoller seed playbooks under ``roles/bootstrap_generate_playbook_repo/files/playbooks/``
+        is mitigated by shipping ``.ansible-lint`` exclude paths (see also packaging
+        change for Hub lint). Add CI that builds the collection artifact and runs
+        ``ansible-playbook --syntax-check`` on the seven nested AWS FQCNs plus the
+        Contoller AWS seed wrappers that import them.
+      - plugins - Added the filter ``ocp_virt_self_service_guard``.
+      - plugins - Added the filters ``ocp_virt_self_service_violations`` and ``ocp_virt_quota_shortfalls``.
+      - tests - Added ``test_no_hardcoded_credentials.py`` (retired fallback passwords,
+        secret-named keys with literal values, credentials in URLs, token and key
+        patterns, vault password files and plaintext exports) and ``test_role_credential_resolution.py``
+        (Quay, dirsrv, Developer Hub). Every exception in the guard is listed with
+        its reason.
+      security_fixes:
+      - bootstrap_generate_playbook_repo - The Self Service guard in ``ado-provision-openshift-virt-vm-bootstrap.yml``
+        no longer trusts variables a caller can replace. It checks the final values
+        the roles read (including ``name_space``, ``ocp_namespace_name`` and ``state``),
+        reads the policy from ``vars_openshift_virt.yml`` instead of ``openshift_virt_self_service_policy``,
+        and parses the final cloud-init instead of comparing it with an expected variable.
+        It runs when the template mode is ``self_service`` or the AAP job template
+        name says Self Service, and an unknown ``ado_vm_template_mode`` is refused.
+        An ``ado_vm_template_mode=advanced`` extra variable on a template AAP does
+        not name Self Service is still not guarded; AAP must not accept launch variables
+        for that template (see the ``ocp_virtualization`` README).
+    fragments:
+    - 368-hub-ansible-doc-tls-ec2.yml
+    - 369-hub-ansible-lint-tarball.yml
+    - 370-hub-nested-playbook-fqcns.yml
+    - 371-hub-remove-sample-docs.yml
+    - 383-cert-shebang-hub-token.yml
+    - credential-gate-no-vault-pass-in-git.yml
+    - encrypt-infrastructure-topology-in-git.yml
+    - generate-playbook-repo-controller-projects-topology.yml
+    - install-aap-gateway-detection-race.yml
+    - install-aap-license-targets-installed-platform.yml
+    - no-hardcoded-credentials.yml
+    - openshift-virt-self-service-guard-hardening.yml
+    - openshift-virt-self-service-template.yml
+    modules:
+    - description: Build structured STIG findings from OpenSCAP results.
+      name: rhel_stig_cac_report
+      namespace: ''
+    - description: Resolve STIG controls to SCAP rules and write an OpenSCAP tailoring
+        file.
+      name: rhel_stig_cac_resolve
+      namespace: ''
+    release_date: '2026-12-01'
