@@ -1,0 +1,6 @@
+---
+bugfixes:
+  - bootstrap_controller - Preflight Hub collection publish initializes URI
+    headers to ``{}`` under Basic auth instead of ``omit``, matching the
+    working ADO collection publish path so ``ansible.builtin.uri`` no longer
+    fails with undefined ``bootstrap_controller_hub_pub_uri_headers``.

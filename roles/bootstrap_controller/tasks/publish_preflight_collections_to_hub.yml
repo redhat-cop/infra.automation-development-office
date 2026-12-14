@@ -59,12 +59,9 @@
         if (bootstrap_controller_hub_hostname | default('') | string | trim | length > 0)
         else (controller_host | default(vault_controller_hostname))
       }}
-    bootstrap_controller_hub_pub_uri_headers: >-
-      {{
-        {'Authorization': 'Token ' ~ bootstrap_controller_hub_uri_token}
-        if (bootstrap_controller_hub_uri_token | default('') | length > 0)
-        else omit
-      }}
+    # Never set headers to omit — uri: headers undefined crashes the play.
+    # Basic auth: empty headers + force_basic. Token auth: Authorization header.
+    # Match apply_aap_25_plus.yml ADO collection publish path (hub_uri_* facts).
     bootstrap_controller_hub_pub_uri_force_basic: >-
       {{
         (
@@ -72,11 +69,20 @@
         )
         or ((bootstrap_controller_hub_uri_token | default('') | length) == 0)
       }}
+    bootstrap_controller_hub_pub_uri_headers: >-
+      {{
+        {}
+        if (
+          bootstrap_controller_hub_ah_use_basic | default(false) | bool
+          or ((bootstrap_controller_hub_uri_token | default('') | length) == 0)
+        )
+        else {'Authorization': 'Token ' ~ bootstrap_controller_hub_uri_token}
+      }}
     bootstrap_controller_hub_pub_uri_user: >-
       {{
         (
           controller_username
-          | default(vault_controller_username | default(omit))
+          | default(vault_controller_username | default(''))
         )
         if (
           (
@@ -84,13 +90,13 @@
           )
           or ((bootstrap_controller_hub_uri_token | default('') | length) == 0)
         )
-        else omit
+        else ''
       }}
     bootstrap_controller_hub_pub_uri_password: >-
       {{
         (
           controller_password
-          | default(vault_controller_password | default(omit))
+          | default(vault_controller_password | default(''))
         )
         if (
           (
@@ -98,7 +104,7 @@
           )
           or ((bootstrap_controller_hub_uri_token | default('') | length) == 0)
         )
-        else omit
+        else ''
       }}
 
 - name: Publish preflight collections | Resolve tarball search directories
@@ -172,10 +178,10 @@
     validate_certs: "{{ controller_validate_certs | default(false) }}"
     status_code: [200]
     return_content: true
-    headers: "{{ bootstrap_controller_hub_pub_uri_headers }}"
-    user: "{{ bootstrap_controller_hub_pub_uri_user }}"
-    password: "{{ bootstrap_controller_hub_pub_uri_password }}"
-    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic }}"
+    headers: "{{ bootstrap_controller_hub_pub_uri_headers | default({}) }}"
+    user: "{{ bootstrap_controller_hub_pub_uri_user | default('') }}"
+    password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
+    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
   register: bootstrap_controller_hub_preflight_staging_repo
 
 - name: Publish preflight collections | Resolve Hub validated repository pulp href
@@ -192,10 +198,10 @@
     validate_certs: "{{ controller_validate_certs | default(false) }}"
     status_code: [200]
     return_content: true
-    headers: "{{ bootstrap_controller_hub_pub_uri_headers }}"
-    user: "{{ bootstrap_controller_hub_pub_uri_user }}"
-    password: "{{ bootstrap_controller_hub_pub_uri_password }}"
-    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic }}"
+    headers: "{{ bootstrap_controller_hub_pub_uri_headers | default({}) }}"
+    user: "{{ bootstrap_controller_hub_pub_uri_user | default('') }}"
+    password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
+    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
   register: bootstrap_controller_hub_preflight_validated_repo
 
 - name: Publish preflight collections | Resolve Hub published repository pulp href
@@ -211,10 +217,10 @@
     validate_certs: "{{ controller_validate_certs | default(false) }}"
     status_code: [200]
     return_content: true
-    headers: "{{ bootstrap_controller_hub_pub_uri_headers }}"
-    user: "{{ bootstrap_controller_hub_pub_uri_user }}"
-    password: "{{ bootstrap_controller_hub_pub_uri_password }}"
-    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic }}"
+    headers: "{{ bootstrap_controller_hub_pub_uri_headers | default({}) }}"
+    user: "{{ bootstrap_controller_hub_pub_uri_user | default('') }}"
+    password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
+    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
   register: bootstrap_controller_hub_preflight_published_repo
   failed_when: false
 
@@ -231,10 +237,10 @@
     validate_certs: "{{ controller_validate_certs | default(false) }}"
     status_code: [200]
     return_content: true
-    headers: "{{ bootstrap_controller_hub_pub_uri_headers }}"
-    user: "{{ bootstrap_controller_hub_pub_uri_user }}"
-    password: "{{ bootstrap_controller_hub_pub_uri_password }}"
-    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic }}"
+    headers: "{{ bootstrap_controller_hub_pub_uri_headers | default({}) }}"
+    user: "{{ bootstrap_controller_hub_pub_uri_user | default('') }}"
+    password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
+    force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
   register: bootstrap_controller_hub_preflight_rh_certified_repo
   when: >-
     (
