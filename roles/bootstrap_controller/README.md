@@ -77,8 +77,21 @@ Automation Development Office
 | `bootstrap_controller_hub_publish_verify_retries` | Pulp import/promote poll retries. Defaults to `60` (~10m with delay `10`). |
 | `bootstrap_controller_hub_publish_large_bytes` | Tarball size threshold for the large-collection wait path. Defaults to `30000000`. |
 | `bootstrap_controller_hub_publish_large_verify_retries` | Pulp poll retries for large tarballs. Defaults to `120` (~20m). |
+| `bootstrap_controller_hub_ee_force_push` | When `true`, always upload the Hub EE image even if an equivalent image is already present. Defaults to `false`. |
 | `bootstrap_controller_hub_ee_skopeo_retry_times` | skopeo `--retry-times` for Hub EE push. Defaults to `8`. |
 | `bootstrap_controller_hub_ee_push_retries` | Ansible retries around Hub EE skopeo push (502/gateway flakes). Defaults to `5`. |
+
+Hub EE Contoller objects (Container Registry credential and execution environment)
+and Galaxy credential attach use Contoller API Basic or Bearer URI calls so
+administrator-only authentication works on AAP 2.7 when the legacy token mint
+endpoint is absent. OAuth Bearer auth remains supported when a token is provided.
+Hub EE upload is skipped only when skopeo inspect shows matching layer digests,
+architecture/OS, and runtime image configuration (Env, Cmd, Entrypoint, User,
+and related fields). Archive vs registry manifest digests are not compared.
+Credential URI updates never replace stored passwords with empty or Contoller-masked
+values. Remaining ``ansible.controller`` dispatch paths that may still mint tokens
+on AAP 2.7 are tracked in
+``docs/technical-debt/aap27-controller-token-endpoint.md``.
 
 Galaxy credential apply (`apply_galaxy_hub_credentials.yml`) runs when preflight
 `aap.galaxy_setup_enabled` is true, including hub-only / AAP-tabs-only runs.

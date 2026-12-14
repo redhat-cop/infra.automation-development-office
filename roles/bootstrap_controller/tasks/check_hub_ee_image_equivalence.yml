@@ -1,0 +1,137 @@
+---
+# yamllint disable rule:line-length
+# Decide whether Hub EE upload can be skipped.
+# Compare skopeo inspect Layers + Architecture/Os + runtime config
+# (Env/Cmd/Entrypoint/User/…) — never archive vs registry Digest.
+# Auth/connectivity failures are not treated as a missing image.
+
+- name: Hub EE equivalence | Reset decision facts
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_ee_skip_upload: false
+    bootstrap_controller_hub_ee_upload_reason: upload
+    bootstrap_controller_hub_ee_dest_inspect_kind: ""
+
+- name: Hub EE equivalence | Force upload when requested
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_ee_skip_upload: false
+    bootstrap_controller_hub_ee_upload_reason: force
+  when: bootstrap_controller_hub_ee_force_push | default(false) | bool
+
+- name: Hub EE equivalence | Inspect source and destination when not forcing
+  when: not (bootstrap_controller_hub_ee_force_push | default(false) | bool)
+  block:
+    - name: Hub EE equivalence | Inspect source image
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {{ bootstrap_controller_hub_ee_cli }} inspect \
+          {% if bootstrap_controller_hub_ee_skopeo_src is match('^docker://') %}
+          --tls-verify={{ (controller_validate_certs | default(false) | bool) | ternary('true', 'false') }} \
+          {% endif %}
+          "{{ bootstrap_controller_hub_ee_skopeo_src }}"
+      args:
+        executable: /bin/bash
+      register: bootstrap_controller_hub_ee_src_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Hub EE equivalence | Fail when source inspect fails
+      ansible.builtin.fail:
+        msg: >-
+          Cannot inspect Hub EE source
+          {{ bootstrap_controller_hub_ee_skopeo_src }}
+          (rc={{ bootstrap_controller_hub_ee_src_inspect.rc | default('?') }}):
+          {{ bootstrap_controller_hub_ee_src_inspect.stderr | default('') | regex_replace('(?i)(password|token|creds)=\\S+', '\\1=***') }}
+      when: (bootstrap_controller_hub_ee_src_inspect.rc | default(1) | int) != 0
+
+    - name: Hub EE equivalence | Inspect destination on Hub registry
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -n "${HUB_EE_PASSWORD:-}" ]; then
+          CREDS="{{ controller_username | default(vault_controller_username | default('admin')) }}:${HUB_EE_PASSWORD}"
+        elif [ -n "${HUB_EE_TOKEN:-}" ]; then
+          CREDS="unused:${HUB_EE_TOKEN}"
+        else
+          echo "No Hub registry password or OAuth token available" >&2
+          exit 1
+        fi
+        {{ bootstrap_controller_hub_ee_cli }} inspect \
+          --tls-verify={{ (controller_validate_certs | default(false) | bool) | ternary('true', 'false') }} \
+          --creds "$CREDS" \
+          "docker://{{ bootstrap_controller_hub_ee_dest_image }}"
+      args:
+        executable: /bin/bash
+      environment:
+        HUB_EE_PASSWORD: "{{ controller_password | default(vault_controller_password | default('')) }}"
+        HUB_EE_TOKEN: "{{ controller_oauthtoken | default(vault_controller_oauthtoken | default('')) }}"
+      register: bootstrap_controller_hub_ee_dest_inspect
+      changed_when: false
+      failed_when: false
+      no_log: false
+
+    # Custom collection filters; ansible-lint jinja probe may not load them.
+    - name: Hub EE equivalence | Classify destination inspect result  # noqa: jinja[invalid]
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_ee_dest_inspect_kind: >-
+          {{
+            'ok'
+            if (bootstrap_controller_hub_ee_dest_inspect.rc | default(1) | int) == 0
+            else (
+              (
+                bootstrap_controller_hub_ee_dest_inspect.stderr
+                | default('')
+                ~ ' '
+                ~ bootstrap_controller_hub_ee_dest_inspect.stdout | default('')
+              )
+              | hub_ee_inspect_error_kind
+            )
+          }}
+
+    - name: Hub EE equivalence | Fail on destination auth or connectivity errors
+      ansible.builtin.fail:
+        msg: >-
+          Hub EE destination inspect failed with
+          {{ bootstrap_controller_hub_ee_dest_inspect_kind }}
+          for {{ bootstrap_controller_hub_ee_dest_image }}
+          (rc={{ bootstrap_controller_hub_ee_dest_inspect.rc | default('?') }}).
+          This is not treated as a missing image.
+          stderr={{ bootstrap_controller_hub_ee_dest_inspect.stderr | default('') | regex_replace('(?i)(password|token|creds)=\\S+', '\\1=***') }}
+      when:
+        - (bootstrap_controller_hub_ee_dest_inspect.rc | default(1) | int) != 0
+        - bootstrap_controller_hub_ee_dest_inspect_kind | default('other') != 'missing'
+
+    - name: Hub EE equivalence | Compare layers when destination exists  # noqa: jinja[invalid]
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_ee_images_match: >-
+          {{
+            bootstrap_controller_hub_ee_src_inspect.stdout
+            | hub_ee_images_equivalent(
+                bootstrap_controller_hub_ee_dest_inspect.stdout
+              )
+          }}
+      when: bootstrap_controller_hub_ee_dest_inspect_kind | default('') == 'ok'
+
+    - name: Hub EE equivalence | Skip upload when image content matches
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_ee_skip_upload: true
+        bootstrap_controller_hub_ee_upload_reason: equivalent
+      when:
+        - bootstrap_controller_hub_ee_dest_inspect_kind | default('') == 'ok'
+        - bootstrap_controller_hub_ee_images_match | default(false) | bool
+
+    - name: Hub EE equivalence | Upload when missing or different
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_ee_skip_upload: false
+        bootstrap_controller_hub_ee_upload_reason: >-
+          {{
+            'missing'
+            if (bootstrap_controller_hub_ee_dest_inspect_kind | default('')) == 'missing'
+            else 'different'
+          }}
+      when: not (bootstrap_controller_hub_ee_skip_upload | default(false) | bool)
+
+    - name: Hub EE equivalence | Report decision
+      ansible.builtin.debug:
+        msg: >-
+          Hub EE upload decision={{ bootstrap_controller_hub_ee_upload_reason }}
+          skip={{ bootstrap_controller_hub_ee_skip_upload | bool }}
+          dest={{ bootstrap_controller_hub_ee_dest_image }}

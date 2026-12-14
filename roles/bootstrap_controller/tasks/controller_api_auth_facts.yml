@@ -1,0 +1,81 @@
+---
+# yamllint disable rule:line-length
+# Shared Contoller API auth facts for ansible.builtin.uri (Basic or Bearer).
+# Prefer Bearer when an OAuth token is present; otherwise admin Basic auth.
+# Never mints Gateway/Controller tokens.
+
+- name: Contoller API auth | Resolve base URL and path
+  ansible.builtin.set_fact:
+    bootstrap_controller_api_base_url: >-
+      {{
+        (
+          controller_host
+          | default(vault_controller_hostname | default(bootstrap_controller_controller_host | default(''), true), true)
+          | string
+          | trim
+          | regex_replace('/+$', '')
+        )
+      }}
+    bootstrap_controller_api_path: >-
+      {{
+        bootstrap_controller_aap_effective_api_path
+        | default('/api/controller/v2', true)
+      }}
+    bootstrap_controller_api_oauth: >-
+      {{
+        controller_oauthtoken
+        | default(vault_controller_oauthtoken | default('', true), true)
+        | string
+        | trim
+      }}
+    bootstrap_controller_api_username: >-
+      {{
+        controller_username
+        | default(vault_controller_username | default('admin', true), true)
+        | string
+        | trim
+      }}
+    bootstrap_controller_api_password: >-
+      {{
+        controller_password
+        | default(vault_controller_password | default('', true), true)
+        | string
+      }}
+
+- name: Contoller API auth | Prefix https when host has no scheme
+  ansible.builtin.set_fact:
+    bootstrap_controller_api_base_url: "https://{{ bootstrap_controller_api_base_url }}"
+  when:
+    - bootstrap_controller_api_base_url | length > 0
+    - not (bootstrap_controller_api_base_url | regex_search('^https?://'))
+
+- name: Contoller API auth | Derive request auth mode
+  no_log: true
+  ansible.builtin.set_fact:
+    bootstrap_controller_api_has_oauth: >-
+      {{ (bootstrap_controller_api_oauth | default('') | length) > 0 }}
+    bootstrap_controller_api_headers: >-
+      {{
+        { 'Authorization': 'Bearer ' ~ bootstrap_controller_api_oauth }
+        if (bootstrap_controller_api_oauth | default('') | length) > 0
+        else {}
+      }}
+    bootstrap_controller_api_uri_username: >-
+      {{
+        bootstrap_controller_api_username
+        if (bootstrap_controller_api_oauth | default('') | length) == 0
+        else omit
+      }}
+    bootstrap_controller_api_uri_password: >-
+      {{
+        bootstrap_controller_api_password
+        if (bootstrap_controller_api_oauth | default('') | length) == 0
+        else omit
+      }}
+    bootstrap_controller_api_force_basic: >-
+      {{ (bootstrap_controller_api_oauth | default('') | length) == 0 }}
+    bootstrap_controller_api_root: >-
+      {{
+        bootstrap_controller_api_base_url
+        ~ bootstrap_controller_api_path
+      }}

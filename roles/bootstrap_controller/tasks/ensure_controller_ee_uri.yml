@@ -1,0 +1,273 @@
+---
+# yamllint disable rule:line-length
+# Ensure Contoller execution environment via Contoller API (Basic or Bearer).
+# Lookup by name → create or update image / organization / pull / credential.
+
+- name: Contoller EE URI | Require auth facts
+  ansible.builtin.include_tasks: controller_api_auth_facts.yml
+  when: bootstrap_controller_api_root is not defined or (bootstrap_controller_api_root | length) == 0
+
+- name: Contoller EE URI | Reset result facts
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_ok: false
+    bootstrap_controller_ee_uri_id: null
+    bootstrap_controller_ee_uri_changed: false
+
+- name: Contoller EE URI | Look up organization id
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_api_root
+        ~ '/organizations/?name='
+        ~ (bootstrap_controller_ee_organization | urlencode)
+      }}
+    method: GET
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 401, 403, 404]
+  register: bootstrap_controller_ee_uri_org_lookup
+  failed_when: false
+  when: bootstrap_controller_ee_organization | default('') | length > 0
+
+- name: Contoller EE URI | Resolve organization id
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_org_id: >-
+      {{
+        (
+          bootstrap_controller_ee_uri_org_lookup.json.results
+          | default([])
+          | selectattr('name', 'defined')
+          | selectattr('name', 'equalto', bootstrap_controller_ee_organization)
+          | map(attribute='id')
+          | list
+          | first
+          | default(none, true)
+        )
+        if (
+          bootstrap_controller_ee_organization | default('') | length > 0
+          and (bootstrap_controller_ee_uri_org_lookup.status | default(0) | int) == 200
+        )
+        else none
+      }}
+
+- name: Contoller EE URI | Look up registry credential id by name
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_api_root
+        ~ '/credentials/?name='
+        ~ (bootstrap_controller_ee_credential_name | urlencode)
+      }}
+    method: GET
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 401, 403, 404]
+  register: bootstrap_controller_ee_uri_cred_lookup
+  failed_when: false
+  when: bootstrap_controller_ee_credential_name | default('') | length > 0
+
+- name: Contoller EE URI | Resolve credential id
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_credential_id: >-
+      {{
+        (
+          bootstrap_controller_ee_uri_cred_lookup.json.results
+          | default([])
+          | selectattr('name', 'defined')
+          | selectattr('name', 'equalto', bootstrap_controller_ee_credential_name)
+          | map(attribute='id')
+          | list
+          | first
+          | default(none, true)
+        )
+        if (
+          bootstrap_controller_ee_credential_name | default('') | length > 0
+          and (bootstrap_controller_ee_uri_cred_lookup.status | default(0) | int) == 200
+        )
+        else none
+      }}
+
+- name: Contoller EE URI | Fail when registry credential is required but missing
+  ansible.builtin.fail:
+    msg: >-
+      Contoller registry credential '{{ bootstrap_controller_ee_credential_name }}'
+      was not found. Ensure the Container Registry credential before registering the EE.
+  when:
+    - bootstrap_controller_ee_credential_name | default('') | length > 0
+    - bootstrap_controller_ee_uri_credential_id is none
+
+- name: Contoller EE URI | Look up existing execution environment
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_api_root
+        ~ '/execution_environments/?name='
+        ~ (bootstrap_controller_ee_name | urlencode)
+      }}
+    method: GET
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 401, 403, 404]
+  register: bootstrap_controller_ee_uri_lookup
+  failed_when: false
+
+- name: Contoller EE URI | Record existing EE
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_existing: >-
+      {{
+        (
+          bootstrap_controller_ee_uri_lookup.json.results
+          | default([])
+          | selectattr('name', 'defined')
+          | selectattr('name', 'equalto', bootstrap_controller_ee_name)
+          | list
+          | first
+          | default({}, true)
+        )
+        if (bootstrap_controller_ee_uri_lookup.status | default(0) | int) == 200
+        else {}
+      }}
+
+- name: Contoller EE URI | Build desired body
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_body: >-
+      {{
+        {
+          'name': bootstrap_controller_ee_name,
+          'image': bootstrap_controller_ee_image,
+          'pull': bootstrap_controller_ee_pull | default('missing'),
+        }
+        | combine(
+            {'description': bootstrap_controller_ee_description}
+            if (bootstrap_controller_ee_description | default('') | length) > 0
+            else {}
+          )
+        | combine(
+            {'organization': bootstrap_controller_ee_uri_org_id | int}
+            if bootstrap_controller_ee_uri_org_id is not none
+            else {}
+          )
+        | combine(
+            {'credential': bootstrap_controller_ee_uri_credential_id | int}
+            if bootstrap_controller_ee_uri_credential_id is not none
+            else {}
+          )
+      }}
+
+- name: Contoller EE URI | Create when missing
+  ansible.builtin.uri:
+    url: "{{ bootstrap_controller_api_root }}/execution_environments/"
+    method: POST
+    body_format: json
+    body: "{{ bootstrap_controller_ee_uri_body }}"
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [201, 200]
+  register: bootstrap_controller_ee_uri_create
+  when: (bootstrap_controller_ee_uri_existing.id | default(none)) is none
+
+- name: Contoller EE URI | Update when present and fields differ
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_api_root
+        ~ '/execution_environments/'
+        ~ (bootstrap_controller_ee_uri_existing.id | string)
+        ~ '/'
+      }}
+    method: PATCH
+    body_format: json
+    body: "{{ bootstrap_controller_ee_uri_body }}"
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 201]
+  register: bootstrap_controller_ee_uri_update
+  when:
+    - (bootstrap_controller_ee_uri_existing.id | default(none)) is not none
+    - >-
+      (bootstrap_controller_ee_uri_existing.image | default('')) != bootstrap_controller_ee_image
+      or (
+        bootstrap_controller_ee_uri_org_id is not none
+        and (
+          bootstrap_controller_ee_uri_existing.summary_fields.organization.id
+          | default(bootstrap_controller_ee_uri_existing.organization | default(none))
+        ) != (bootstrap_controller_ee_uri_org_id | int)
+      )
+      or (
+        bootstrap_controller_ee_uri_credential_id is not none
+        and (
+          bootstrap_controller_ee_uri_existing.summary_fields.credential.id
+          | default(bootstrap_controller_ee_uri_existing.credential | default(none))
+        ) != (bootstrap_controller_ee_uri_credential_id | int)
+      )
+
+- name: Contoller EE URI | Record success
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_ok: >-
+      {{
+        (
+          bootstrap_controller_ee_uri_create is defined
+          and bootstrap_controller_ee_uri_create is not skipped
+          and (bootstrap_controller_ee_uri_create.status | default(0) | int) in [200, 201]
+        )
+        or (
+          bootstrap_controller_ee_uri_update is defined
+          and bootstrap_controller_ee_uri_update is not skipped
+          and (bootstrap_controller_ee_uri_update.status | default(0) | int) in [200, 201]
+        )
+        or (
+          (bootstrap_controller_ee_uri_existing.id | default(none)) is not none
+          and (
+            bootstrap_controller_ee_uri_update is skipped
+            or bootstrap_controller_ee_uri_update is not defined
+          )
+        )
+      }}
+    bootstrap_controller_ee_uri_id: >-
+      {{
+        bootstrap_controller_ee_uri_create.json.id
+        | default(
+            bootstrap_controller_ee_uri_update.json.id
+            | default(bootstrap_controller_ee_uri_existing.id | default(none), true),
+            true
+          )
+      }}
+    bootstrap_controller_ee_uri_changed: >-
+      {{
+        (
+          bootstrap_controller_ee_uri_create is defined
+          and bootstrap_controller_ee_uri_create is not skipped
+        )
+        or (
+          bootstrap_controller_ee_uri_update is defined
+          and bootstrap_controller_ee_uri_update is not skipped
+        )
+      }}
+
+- name: Contoller EE URI | Fail when EE was not ensured
+  ansible.builtin.fail:
+    msg: >-
+      Contoller execution environment '{{ bootstrap_controller_ee_name }}' was not ensured
+      (create HTTP {{ bootstrap_controller_ee_uri_create.status | default('n/a') }},
+      update HTTP {{ bootstrap_controller_ee_uri_update.status | default('n/a') }}).
+  when: not (bootstrap_controller_ee_uri_ok | default(false) | bool)

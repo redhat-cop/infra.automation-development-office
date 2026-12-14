@@ -1,0 +1,15 @@
+---
+bugfixes:
+  - >-
+    bootstrap_controller - Use Contoller API Basic/Bearer URI helpers for Hub EE
+    registry credentials, execution environments, organization create, and
+    Galaxy credential attach so AAP 2.7 admin-only authentication works when
+    ``/api/controller/v2/tokens/`` is absent (without requiring customers to
+    mint an OAuth token). Preserve existing OAuth Bearer paths.
+  - >-
+    bootstrap_controller - Skip Hub EE upload only when skopeo inspect shows
+    matching Layers, Architecture/Os, and runtime image configuration
+    (Env, Cmd, Entrypoint, User, WorkingDir, Labels, and related fields); do
+    not compare archive vs registry Digest. Distinguish registry auth failures
+    from a missing tag, and continue Contoller credential/EE configuration
+    after a skipped upload for partial recovery.

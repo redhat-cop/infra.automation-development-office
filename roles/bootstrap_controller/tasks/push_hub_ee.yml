@@ -148,6 +148,9 @@
           (docker-archive:/opt/ado-ee/ado-ee.docker.tar) or enable
           "Pull source image…" for an online/mirror registry copy.
 
+    - name: Hub EE | Decide whether destination already has equivalent image
+      ansible.builtin.include_tasks: check_hub_ee_image_equivalence.yml
+
     - name: Hub EE | skopeo copy source to Hub registry
       ansible.builtin.shell: |
         set -euo pipefail
@@ -193,6 +196,14 @@
         )
       changed_when: (bootstrap_controller_hub_ee_push_result.rc | default(1) | int) == 0
       failed_when: (bootstrap_controller_hub_ee_push_result.rc | default(1) | int) != 0
+      when: not (bootstrap_controller_hub_ee_skip_upload | default(false) | bool)
+
+    - name: Hub EE | Record skipped upload (equivalent image already on Hub)
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_ee_push_result:
+          rc: 0
+          skipped_equivalent: true
+      when: bootstrap_controller_hub_ee_skip_upload | default(false) | bool
 
     - name: Hub EE | Show skopeo failure detail (no credentials)
       ansible.builtin.fail:
@@ -201,7 +212,9 @@
           dest={{ bootstrap_controller_hub_ee_dest_image }}
           stderr={{ bootstrap_controller_hub_ee_push_result.stderr | default('') | regex_replace('(?i)(password|token|creds)=\\S+', '\\1=***') }}
           stdout={{ bootstrap_controller_hub_ee_push_result.stdout | default('') | regex_replace('(?i)(password|token|creds)=\\S+', '\\1=***') }}
-      when: bootstrap_controller_hub_ee_push_result is failed
+      when:
+        - not (bootstrap_controller_hub_ee_skip_upload | default(false) | bool)
+        - bootstrap_controller_hub_ee_push_result is failed
 
 - name: Hub EE | Push with podman/docker
   when:
@@ -313,20 +326,23 @@
   ansible.builtin.include_tasks: ensure_controller_organization.yml
   vars:
     bootstrap_controller_ensure_org_name: "{{ bootstrap_controller_hub_ee_org }}"
+    bootstrap_controller_ensure_org_strict: >-
+      {{ not (bootstrap_controller_hub_update_collection_only | default(false) | bool) }}
   when:
     - not (bootstrap_controller_hub_ee_skipped_no_runtime | default(false) | bool)
     - bootstrap_controller_hub_ee_create_execution_environment | default(true) | bool
     - bootstrap_controller_hub_ee_org | default('') | length > 0
 
-- name: Hub EE | Ensure Contoller Container Registry credential for Hub pulls
-  ansible.controller.credential:
-    name: "{{ bootstrap_controller_hub_ee_registry_cred_name }}"
-    description: >-
+- name: Hub EE | Ensure Contoller Container Registry credential (URI Basic/Bearer)
+  ansible.builtin.include_tasks: ensure_controller_credential_uri.yml
+  vars:
+    bootstrap_controller_cred_name: "{{ bootstrap_controller_hub_ee_registry_cred_name }}"
+    bootstrap_controller_cred_description: >-
       Container registry credential for Hub EE pulls
       ({{ bootstrap_controller_hub_ee_registry | default(bootstrap_controller_hub_hostname) }})
-    organization: "{{ bootstrap_controller_hub_ee_org }}"
-    credential_type: Container Registry
-    inputs:
+    bootstrap_controller_cred_organization: "{{ bootstrap_controller_hub_ee_org }}"
+    bootstrap_controller_cred_type: Container Registry
+    bootstrap_controller_cred_inputs:
       host: >-
         {{
           (
@@ -352,39 +368,51 @@
             )
         }}
       verify_ssl: false
-    state: present
-    controller_host: "{{ controller_host | default(vault_controller_hostname) }}"
-    controller_oauthtoken: "{{ controller_oauthtoken | default(vault_controller_oauthtoken | default(omit)) }}"
-    controller_username: "{{ controller_username | default(vault_controller_username | default(omit)) }}"
-    controller_password: "{{ controller_password | default(vault_controller_password | default(omit)) }}"
-    validate_certs: "{{ controller_validate_certs | default(false) }}"
-    request_timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
-  no_log: true
   when:
     - not (bootstrap_controller_hub_ee_skipped_no_runtime | default(false) | bool)
     - bootstrap_controller_hub_ee_create_execution_environment | default(true) | bool
     - bootstrap_controller_hub_ee_org | default('') | length > 0
     - bootstrap_controller_ensure_org_ok | default(false) | bool
 
-- name: Hub EE | Create Contoller execution environment after push
-  ansible.controller.execution_environment:
-    name: "{{ bootstrap_controller_hub_ee_execution_environment_name | default(bootstrap_controller_hub_ee_image_name) }}"
-    image: "{{ bootstrap_controller_hub_ee_dest_image }}"
-    description: "{{ bootstrap_controller_hub_ee_description | default(omit) }}"
-    organization: "{{ bootstrap_controller_hub_ee_org | default(omit) }}"
-    credential: "{{ bootstrap_controller_hub_ee_registry_cred_name }}"
-    pull: missing
-    state: present
-    controller_host: "{{ controller_host | default(vault_controller_hostname) }}"
-    controller_oauthtoken: "{{ controller_oauthtoken | default(vault_controller_oauthtoken | default(omit)) }}"
-    controller_username: "{{ controller_username | default(vault_controller_username | default(omit)) }}"
-    controller_password: "{{ controller_password | default(vault_controller_password | default(omit)) }}"
-    validate_certs: "{{ controller_validate_certs | default(false) }}"
-    request_timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+- name: Hub EE | Ensure Contoller execution environment (URI Basic/Bearer)
+  ansible.builtin.include_tasks: ensure_controller_ee_uri.yml
+  vars:
+    bootstrap_controller_ee_name: >-
+      {{
+        bootstrap_controller_hub_ee_execution_environment_name
+        | default(bootstrap_controller_hub_ee_image_name)
+      }}
+    bootstrap_controller_ee_image: "{{ bootstrap_controller_hub_ee_dest_image }}"
+    bootstrap_controller_ee_description: "{{ bootstrap_controller_hub_ee_description | default('') }}"
+    bootstrap_controller_ee_organization: "{{ bootstrap_controller_hub_ee_org }}"
+    bootstrap_controller_ee_credential_name: "{{ bootstrap_controller_hub_ee_registry_cred_name }}"
+    bootstrap_controller_ee_pull: missing
   when:
     - not (bootstrap_controller_hub_ee_skipped_no_runtime | default(false) | bool)
     - bootstrap_controller_hub_ee_create_execution_environment | default(true) | bool
     - bootstrap_controller_ensure_org_ok | default(false) | bool
+    - bootstrap_controller_cred_uri_ok | default(false) | bool
+
+- name: Hub EE | Fail when Contoller EE objects were required but not ensured
+  ansible.builtin.fail:
+    msg: >-
+      Hub EE Contoller configuration incomplete for
+      {{ bootstrap_controller_hub_ee_dest_image | default('image') }}:
+      org_ok={{ bootstrap_controller_ensure_org_ok | default(false) }},
+      registry_credential_ok={{ bootstrap_controller_cred_uri_ok | default(false) }},
+      ee_ok={{ bootstrap_controller_ee_uri_ok | default(false) }}.
+      Image upload may have succeeded; Contoller registry credential and EE
+      were not confirmed.
+  when:
+    - not (bootstrap_controller_hub_ee_skipped_no_runtime | default(false) | bool)
+    - bootstrap_controller_hub_ee_create_execution_environment | default(true) | bool
+    - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)
+    - >-
+      not (
+        (bootstrap_controller_ensure_org_ok | default(false) | bool)
+        and (bootstrap_controller_cred_uri_ok | default(false) | bool)
+        and (bootstrap_controller_ee_uri_ok | default(false) | bool)
+      )
 
 - name: Hub EE | Summarize push
   ansible.builtin.debug:
@@ -395,12 +423,22 @@
         )
         if (bootstrap_controller_hub_ee_skipped_no_runtime | default(false) | bool)
         else (
-          'Pushed '
+          (
+            'Skipped Hub EE upload (equivalent image already present); '
+            if (bootstrap_controller_hub_ee_skip_upload | default(false) | bool)
+            else (
+              'Pushed '
+            )
+          )
           ~ bootstrap_controller_hub_ee_dest_image
           ~ ' (source='
           ~ bootstrap_controller_hub_ee_source
+          ~ ', upload='
+          ~ (bootstrap_controller_hub_ee_upload_reason | default('upload'))
           ~ ', create_controller_ee='
           ~ (bootstrap_controller_hub_ee_create_execution_environment | default(true) | bool | string)
+          ~ ', ee_ok='
+          ~ (bootstrap_controller_ee_uri_ok | default(false) | bool | string)
           ~ ')'
         )
       }}

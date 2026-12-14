@@ -109,6 +109,8 @@ bootstrap_controller_hub_ee_pull: false
 bootstrap_controller_hub_ee_create_execution_environment: true
 bootstrap_controller_hub_ee_execution_environment_name: ""
 bootstrap_controller_hub_ee_description: ""
+# When true, always upload even if Hub already has an equivalent image.
+bootstrap_controller_hub_ee_force_push: false
 # skopeo copy retries (Hub registry 502 / gateway flakes during layer upload).
 bootstrap_controller_hub_ee_skopeo_retry_times: 8
 bootstrap_controller_hub_ee_skopeo_retry_delay: 15s
