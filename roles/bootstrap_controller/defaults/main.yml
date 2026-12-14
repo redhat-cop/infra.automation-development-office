@@ -92,9 +92,13 @@ bootstrap_controller_hub_pub_exist_repos:
   - validated
   - published
   - rh-certified
-# Private Hub reserves these; do not create or upload into them.
-bootstrap_controller_hub_reserved_namespaces:
-  - redhat
+# Optional namespaces that must not be auto-created. Empty by default so a
+# clean disconnected Hub can create ``redhat`` and import local certified
+# tarballs into ``rh-certified`` (RH disconnected import: create namespace,
+# then upload). Operators who want the old never-create policy can set
+# ``['redhat']``; those collections then report incomplete until the
+# namespace exists out-of-band.
+bootstrap_controller_hub_reserved_namespaces: []
 bootstrap_controller_hub_hostname: ""
 bootstrap_controller_hub_push_ee: false
 bootstrap_controller_hub_ee_source_image: ""

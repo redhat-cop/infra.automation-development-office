@@ -3,10 +3,11 @@
 # Controller project collections/requirements.yml (Hub source-of-truth mode).
 #
 # hub_publish: considered when bootstrap_controller_hub_publish_preflight_collections
-# is true. Upload is skipped when the version already exists in validated,
-# published, rh-certified, or pulp. Optional hub_publish_repository defaults to
-# validated; redhat.* entries use rh-certified and never create the reserved
-# ``redhat`` namespace (upload only when that namespace already exists on Hub).
+# is true. Upload is skipped when the version already exists in the destination
+# repository. Optional hub_publish_repository defaults to validated; redhat.*
+# entries use rh-certified. Missing namespaces (including ``redhat``) are created
+# for disconnected Hub bootstrap unless listed in
+# bootstrap_controller_hub_reserved_namespaces.
 # force_when_exists is true only for infra.automation_development_office
 # (hub_force_ado_collection_update).
 #
@@ -38,7 +39,8 @@ collections:
     hub_publish: true
     force_when_exists: false
 
-  # Reserved Hub namespace — publish into rh-certified only; never create namespace.
+  # Certified — publish into rh-certified; create ``redhat`` namespace when missing
+  # (disconnected). Connected hubs may instead sync rh-certified from console.
   - tarball_glob: redhat-openshift-*.tar.gz
     name: redhat.openshift
     namespace: redhat

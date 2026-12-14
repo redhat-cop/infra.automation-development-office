@@ -1,13 +1,17 @@
 ---
 # Publish one preflight tarball to Hub (staging upload + pulp move).
 # Destination defaults to validated; __hub_pub_item.hub_publish_repository may
-# override (redhat.* → rh-certified). Skips when version already exists in
-# validated / published / rh-certified / pulp unless __hub_pub_force is true.
-# Reserved namespaces (redhat) are never created; upload only if the namespace
-# already exists on Hub.
+# override (redhat.* → rh-certified). Skips when version already exists in the
+# destination repo unless __hub_pub_force is true.
+# Missing namespaces (including redhat) are created when not listed in
+# bootstrap_controller_hub_reserved_namespaces. Each iteration resets transient
+# facts so prior via_staging / should_publish cannot leak across the loop.
 #
 # wait:false on ah_collection — the module's import wait polls Hub and can fail
 # with DNS/URLError even after a successful upload. We wait via pulp lookup.
+
+- name: Publish preflight collection | Reset iteration execution facts
+  ansible.builtin.include_tasks: hub_pub_reset_iteration_facts.yml
 
 - name: Publish preflight collection | Find tarball on bootstrap host
   ansible.builtin.find:
@@ -31,6 +35,32 @@
   ansible.builtin.set_fact:
     bootstrap_controller_hub_pub_tarball: "{{ bootstrap_controller_hub_pub_file.path | default('') }}"
     bootstrap_controller_hub_pub_tarball_size: "{{ bootstrap_controller_hub_pub_file.size | default(0) | int }}"
+
+- name: Publish preflight collection | Record missing tarball as incomplete
+  when: bootstrap_controller_hub_pub_tarball | default('') | length == 0
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_outcome: skipped_prerequisite
+    bootstrap_controller_hub_pub_outcome_reason: >-
+      tarball not found under
+      {{ bootstrap_controller_hub_pub_search_dirs | join(', ') }}
+      (glob {{ __hub_pub_item.tarball_glob }})
+    bootstrap_controller_hub_preflight_publish_outcomes: >-
+      {{
+        (bootstrap_controller_hub_preflight_publish_outcomes | default([]))
+        + [{
+             'name': __hub_pub_item.name,
+             'version': '',
+             'dest': (__hub_pub_item.hub_publish_repository | default('validated')),
+             'outcome': 'skipped_prerequisite',
+             'reason': (
+               'tarball not found under '
+               ~ (bootstrap_controller_hub_pub_search_dirs | join(', '))
+               ~ ' (glob '
+               ~ __hub_pub_item.tarball_glob
+               ~ ')'
+             )
+           }]
+      }}
 
 - name: Publish preflight collection | Skip when tarball missing
   ansible.builtin.debug:
@@ -245,10 +275,34 @@
               | lower
             ) in (
               bootstrap_controller_hub_reserved_namespaces
-              | default(['redhat'])
+              | default([])
               | map('lower')
               | list
             )
+          }}
+
+    - name: Publish preflight collection | Record already-present outcome
+      when:
+        - bootstrap_controller_hub_pub_already_present | bool
+        - not (__hub_pub_force | bool)
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_outcome: already_present
+        bootstrap_controller_hub_pub_outcome_reason: >-
+          version already in destination Hub repository
+          '{{ bootstrap_controller_hub_pub_dest_repo_name }}'
+        bootstrap_controller_hub_preflight_publish_outcomes: >-
+          {{
+            (bootstrap_controller_hub_preflight_publish_outcomes | default([]))
+            + [{
+                 'name': __hub_pub_item.name,
+                 'version': bootstrap_controller_hub_pub_version,
+                 'dest': bootstrap_controller_hub_pub_dest_repo_name,
+                 'outcome': 'already_present',
+                 'reason': (
+                   'version already in destination Hub repository '
+                   ~ bootstrap_controller_hub_pub_dest_repo_name
+                 )
+               }]
           }}
 
     - name: Publish preflight collection | Check whether Hub namespace exists
@@ -269,24 +323,23 @@
         password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
         force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
       register: bootstrap_controller_hub_pub_namespace
-      when: __hub_pub_item.namespace | length > 0
+      when:
+        - __hub_pub_item.namespace | length > 0
+        - (__hub_pub_force | bool) or (not (bootstrap_controller_hub_pub_already_present | bool))
 
-    - name: Publish preflight collection | Decide publish vs skip
+    - name: Publish preflight collection | Decide whether to attempt publish
       ansible.builtin.set_fact:
-        # Reserved namespaces (redhat): publish only when namespace already exists
-        # (never create). Destination is hub_publish_repository (rh-certified).
+        # Attempt when force or not already in destination. Namespace create
+        # (including redhat for disconnected) happens next; should_publish is
+        # finalized only after namespace is confirmed present.
         bootstrap_controller_hub_pub_should_publish: >-
           {{
-            (
-              (not (bootstrap_controller_hub_pub_reserved_namespace | bool))
-              or (
-                (bootstrap_controller_hub_pub_namespace.status | default(404) | int) == 200
-              )
-            )
-            and (
-              (__hub_pub_force | bool)
-              or (not (bootstrap_controller_hub_pub_already_present | bool))
-            )
+            (__hub_pub_force | bool)
+            or (not (bootstrap_controller_hub_pub_already_present | bool))
+          }}
+        bootstrap_controller_hub_pub_namespace_ok: >-
+          {{
+            (bootstrap_controller_hub_pub_namespace.status | default(404) | int) == 200
           }}
 
     - name: Publish preflight collection | Skip existing version
@@ -310,68 +363,46 @@
         - bootstrap_controller_hub_pub_should_publish | bool
         - bootstrap_controller_hub_pub_in_other_repo | bool
 
-    - name: Publish preflight collection | Resolve alternate Hub source repo
-      ansible.builtin.set_fact:
-        bootstrap_controller_hub_pub_source_repo_name: >-
-          {{
-            (
-              bootstrap_controller_hub_pub_existing.results
-              | default([])
-              | rejectattr(
-                  'item',
-                  'equalto',
-                  bootstrap_controller_hub_pub_dest_repo_name | default('validated')
-                )
-              | selectattr('status', 'equalto', 200)
-              | map(attribute='item')
-              | list
-              | first
-              | default('')
-            )
-          }}
-      when: bootstrap_controller_hub_pub_should_publish | bool
-
-    - name: Publish preflight collection | Choose staging vs cross-repo copy path
-      ansible.builtin.set_fact:
-        # Copy from published/rh-certified into destination when the version
-        # already exists there (Contoller often only searches validated first).
-        bootstrap_controller_hub_pub_via_cross_repo_copy: >-
-          {{
-            (bootstrap_controller_hub_pub_should_publish | bool)
-            and (
-              (bootstrap_controller_hub_pub_source_repo_name | default('') | length) > 0
-            )
-            and (
-              (bootstrap_controller_hub_pub_source_repo_name | default('')) != 'staging'
-            )
-          }}
-        bootstrap_controller_hub_pub_via_staging: >-
-          {{
-            (bootstrap_controller_hub_pub_should_publish | bool)
-            and not (
-              (bootstrap_controller_hub_pub_should_publish | bool)
-              and (
-                (bootstrap_controller_hub_pub_source_repo_name | default('') | length) > 0
-              )
-              and (
-                (bootstrap_controller_hub_pub_source_repo_name | default('')) != 'staging'
-              )
-            )
-          }}
-      when: bootstrap_controller_hub_pub_should_publish | bool
-
-    - name: Publish preflight collection | Skip reserved Hub namespace when missing
-      ansible.builtin.debug:
-        msg: >-
-          Skipping {{ __hub_pub_item.name }} — Hub namespace
-          '{{ __hub_pub_item.namespace }}' is reserved and does not exist on this
-          Hub. Bootstrap never creates it; sync rh-certified from console.redhat.com
-          or create the namespace out-of-band, then re-run.
+    - name: Publish preflight collection | Block create when namespace is operator-reserved
       when:
-        - not (bootstrap_controller_hub_pub_should_publish | bool)
+        - bootstrap_controller_hub_pub_should_publish | bool
         - bootstrap_controller_hub_pub_reserved_namespace | bool
-        - not (bootstrap_controller_hub_pub_already_present | bool)
-        - (bootstrap_controller_hub_pub_namespace.status | default(404) | int) != 200
+        - not (bootstrap_controller_hub_pub_namespace_ok | bool)
+      block:
+        - name: Publish preflight collection | Record reserved-namespace incomplete
+          ansible.builtin.set_fact:
+            bootstrap_controller_hub_pub_should_publish: false
+            bootstrap_controller_hub_pub_via_staging: false
+            bootstrap_controller_hub_pub_via_cross_repo_copy: false
+            bootstrap_controller_hub_pub_outcome: skipped_prerequisite
+            bootstrap_controller_hub_pub_outcome_reason: >-
+              Hub namespace '{{ __hub_pub_item.namespace }}' is listed in
+              bootstrap_controller_hub_reserved_namespaces and does not exist.
+              Create it out-of-band or remove it from the reserved list for
+              disconnected auto-create, then re-run.
+            bootstrap_controller_hub_preflight_publish_outcomes: >-
+              {{
+                (bootstrap_controller_hub_preflight_publish_outcomes | default([]))
+                + [{
+                     'name': __hub_pub_item.name,
+                     'version': bootstrap_controller_hub_pub_version,
+                     'dest': bootstrap_controller_hub_pub_dest_repo_name,
+                     'outcome': 'skipped_prerequisite',
+                     'reason': (
+                       'namespace '
+                       ~ __hub_pub_item.namespace
+                       ~ ' is reserved and missing; create out-of-band or clear '
+                       ~ 'bootstrap_controller_hub_reserved_namespaces'
+                     )
+                   }]
+              }}
+
+        - name: Publish preflight collection | Show reserved-namespace skip
+          ansible.builtin.debug:
+            msg: >-
+              Skipping {{ __hub_pub_item.name }} — Hub namespace
+              '{{ __hub_pub_item.namespace }}' is reserved and does not exist.
+              {{ bootstrap_controller_hub_pub_outcome_reason }}
 
     - name: Publish preflight collection | Ensure Hub namespace exists
       ansible.hub.ah_namespace:
@@ -404,25 +435,139 @@
           }}
         validate_certs: "{{ controller_validate_certs | default(false) }}"
       register: bootstrap_controller_hub_pub_namespace_ensure
-      failed_when: >-
-        (
-          bootstrap_controller_hub_pub_namespace_ensure.failed | default(false) | bool
-        )
-        and (
-          'already exist' not in (
-            bootstrap_controller_hub_pub_namespace_ensure.msg | default('') | lower
-          )
-        )
-        and (
-          'already exists' not in (
-            bootstrap_controller_hub_pub_namespace_ensure.msg | default('') | lower
-          )
-        )
+      failed_when: false
       when:
         - bootstrap_controller_hub_pub_should_publish | bool
         - not (bootstrap_controller_hub_pub_reserved_namespace | bool)
         - __hub_pub_item.namespace | length > 0
-        - (bootstrap_controller_hub_pub_namespace.status | default(404) | int) == 404
+        - not (bootstrap_controller_hub_pub_namespace_ok | bool)
+
+    - name: Publish preflight collection | Re-check Hub namespace after create attempt
+      ansible.builtin.uri:
+        url: >-
+          {{
+            bootstrap_controller_hub_pub_api_host.rstrip('/')
+            ~ '/api/galaxy/v3/namespaces/'
+            ~ __hub_pub_item.namespace
+            ~ '/'
+          }}
+        method: GET
+        validate_certs: "{{ controller_validate_certs | default(false) }}"
+        status_code: [200, 404]
+        return_content: true
+        headers: "{{ bootstrap_controller_hub_pub_uri_headers | default({}) }}"
+        user: "{{ bootstrap_controller_hub_pub_uri_user | default('') }}"
+        password: "{{ bootstrap_controller_hub_pub_uri_password | default('') }}"
+        force_basic_auth: "{{ bootstrap_controller_hub_pub_uri_force_basic | default(false) }}"
+      register: bootstrap_controller_hub_pub_namespace
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - not (bootstrap_controller_hub_pub_reserved_namespace | bool)
+        - __hub_pub_item.namespace | length > 0
+
+    - name: Publish preflight collection | Finalize namespace readiness
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_namespace_ok: >-
+          {{
+            (bootstrap_controller_hub_pub_namespace.status | default(404) | int) == 200
+          }}
+      when: bootstrap_controller_hub_pub_should_publish | bool
+
+    - name: Publish preflight collection | Abort when namespace remains unavailable
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - not (bootstrap_controller_hub_pub_namespace_ok | bool)
+      block:
+        - name: Publish preflight collection | Record namespace create/import failure
+          ansible.builtin.set_fact:
+            bootstrap_controller_hub_pub_should_publish: false
+            bootstrap_controller_hub_pub_via_staging: false
+            bootstrap_controller_hub_pub_via_cross_repo_copy: false
+            bootstrap_controller_hub_pub_outcome: failed
+            bootstrap_controller_hub_pub_outcome_reason: >-
+              Hub rejected or could not provide namespace
+              '{{ __hub_pub_item.namespace }}'
+              (ensure_msg={{ bootstrap_controller_hub_pub_namespace_ensure.msg | default('n/a') }};
+              GET status={{ bootstrap_controller_hub_pub_namespace.status | default('n/a') }}).
+              Create the namespace in Automation Content → Namespaces (or grant
+              Add Namespaces permission), keep certified artifacts intact, then
+              re-run. Do not rename tarballs or route redhat.* into validated.
+            bootstrap_controller_hub_preflight_publish_outcomes: >-
+              {{
+                (bootstrap_controller_hub_preflight_publish_outcomes | default([]))
+                + [{
+                     'name': __hub_pub_item.name,
+                     'version': bootstrap_controller_hub_pub_version,
+                     'dest': bootstrap_controller_hub_pub_dest_repo_name,
+                     'outcome': 'failed',
+                     'reason': (
+                       'namespace '
+                       ~ __hub_pub_item.namespace
+                       ~ ' unavailable after create attempt: '
+                       ~ (bootstrap_controller_hub_pub_namespace_ensure.msg | default('GET not 200'))
+                     )
+                   }]
+              }}
+
+        - name: Publish preflight collection | Show namespace failure
+          ansible.builtin.debug:
+            msg: "{{ bootstrap_controller_hub_pub_outcome_reason }}"
+
+    - name: Publish preflight collection | Resolve alternate Hub source repo
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_source_repo_name: >-
+          {{
+            (
+              bootstrap_controller_hub_pub_existing.results
+              | default([])
+              | rejectattr(
+                  'item',
+                  'equalto',
+                  bootstrap_controller_hub_pub_dest_repo_name | default('validated')
+                )
+              | selectattr('status', 'equalto', 200)
+              | map(attribute='item')
+              | list
+              | first
+              | default('')
+            )
+          }}
+      when: bootstrap_controller_hub_pub_should_publish | bool
+
+    - name: Publish preflight collection | Choose staging vs cross-repo copy path
+      ansible.builtin.set_fact:
+        # Always rewrite path flags for this item (never leave prior iteration true).
+        bootstrap_controller_hub_pub_via_cross_repo_copy: >-
+          {{
+            (bootstrap_controller_hub_pub_should_publish | bool)
+            and (
+              (bootstrap_controller_hub_pub_source_repo_name | default('') | length) > 0
+            )
+            and (
+              (bootstrap_controller_hub_pub_source_repo_name | default('')) != 'staging'
+            )
+          }}
+        bootstrap_controller_hub_pub_via_staging: >-
+          {{
+            (bootstrap_controller_hub_pub_should_publish | bool)
+            and not (
+              (bootstrap_controller_hub_pub_should_publish | bool)
+              and (
+                (bootstrap_controller_hub_pub_source_repo_name | default('') | length) > 0
+              )
+              and (
+                (bootstrap_controller_hub_pub_source_repo_name | default('')) != 'staging'
+              )
+            )
+          }}
+      when: bootstrap_controller_hub_pub_should_publish | bool
+
+    - name: Publish preflight collection | Clear path flags when not publishing
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_via_staging: false
+        bootstrap_controller_hub_pub_via_cross_repo_copy: false
+        bootstrap_controller_hub_pub_source_repo_name: ""
+      when: not (bootstrap_controller_hub_pub_should_publish | bool)
 
     - name: Publish preflight collection | Check whether pulp already has this version
       ansible.builtin.uri:
@@ -481,6 +626,7 @@
       delay: 10
       until: bootstrap_controller_hub_pub_upload is succeeded
       when:
+        - bootstrap_controller_hub_pub_should_publish | bool
         - bootstrap_controller_hub_pub_via_staging | default(false) | bool
         - (bootstrap_controller_hub_pub_cv_precheck.json.count | default(0) | int) == 0
           or (__hub_pub_force | bool)
@@ -500,7 +646,11 @@
       until: (bootstrap_controller_hub_pub_cv_lookup.json.count | default(0) | int) >= 1
       retries: "{{ bootstrap_controller_hub_pub_verify_retries | default(bootstrap_controller_hub_publish_verify_retries | default(60)) | int }}"
       delay: "{{ bootstrap_controller_hub_pub_verify_delay | default(bootstrap_controller_hub_publish_verify_delay | default(10)) | int }}"
-      when: bootstrap_controller_hub_pub_should_publish | bool
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - >-
+          (bootstrap_controller_hub_pub_via_staging | default(false) | bool)
+          or (bootstrap_controller_hub_pub_via_cross_repo_copy | default(false) | bool)
 
     - name: Publish preflight collection | Resolve source pulp href for cross-repo copy
       ansible.builtin.set_fact:
@@ -526,7 +676,9 @@
               )
             )
           }}
-      when: bootstrap_controller_hub_pub_via_cross_repo_copy | default(false) | bool
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - bootstrap_controller_hub_pub_via_cross_repo_copy | default(false) | bool
 
     - name: Publish preflight collection | Copy from alternate Hub repo into destination
       vars:
@@ -557,7 +709,9 @@
       retries: 6
       delay: 10
       failed_when: false
-      when: bootstrap_controller_hub_pub_via_cross_repo_copy | default(false) | bool
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - bootstrap_controller_hub_pub_via_cross_repo_copy | default(false) | bool
 
     # wait:false upload can register pulp content before the version is in the
     # staging repository. Moving too early returns Hub HTTP 500 with empty HTML.
@@ -576,7 +730,9 @@
       until: (bootstrap_controller_hub_pub_staging_ready.status | default(0) | int) == 200
       retries: "{{ bootstrap_controller_hub_pub_verify_retries | default(bootstrap_controller_hub_publish_verify_retries | default(60)) | int }}"
       delay: "{{ bootstrap_controller_hub_pub_verify_delay | default(bootstrap_controller_hub_publish_verify_delay | default(10)) | int }}"
-      when: bootstrap_controller_hub_pub_via_staging | default(false) | bool
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - bootstrap_controller_hub_pub_via_staging | default(false) | bool
 
     - name: Publish preflight collection | Promote from staging to destination via pulp
       vars:
@@ -607,7 +763,9 @@
       retries: 6
       delay: 10
       failed_when: false
-      when: bootstrap_controller_hub_pub_via_staging | default(false) | bool
+      when:
+        - bootstrap_controller_hub_pub_should_publish | bool
+        - bootstrap_controller_hub_pub_via_staging | default(false) | bool
 
     - name: Publish preflight collection | Copy to destination when move keep failing (Hub 500 workaround)
       vars:
@@ -639,6 +797,7 @@
       delay: 10
       failed_when: false
       when:
+        - bootstrap_controller_hub_pub_should_publish | bool
         - bootstrap_controller_hub_pub_via_staging | default(false) | bool
         - (bootstrap_controller_hub_pub_promote_attempt.status | default(0) | int) not in [200, 202]
 
@@ -747,3 +906,25 @@
           Published {{ __hub_pub_item.name }} {{ bootstrap_controller_hub_pub_version }} to Hub
           repository '{{ bootstrap_controller_hub_pub_dest_repo_name }}'.
       when: bootstrap_controller_hub_pub_should_publish | bool
+
+    - name: Publish preflight collection | Record published outcome
+      when: bootstrap_controller_hub_pub_should_publish | bool
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_outcome: published
+        bootstrap_controller_hub_pub_outcome_reason: >-
+          published and verified in
+          '{{ bootstrap_controller_hub_pub_dest_repo_name }}'
+        bootstrap_controller_hub_preflight_publish_outcomes: >-
+          {{
+            (bootstrap_controller_hub_preflight_publish_outcomes | default([]))
+            + [{
+                 'name': __hub_pub_item.name,
+                 'version': bootstrap_controller_hub_pub_version,
+                 'dest': bootstrap_controller_hub_pub_dest_repo_name,
+                 'outcome': 'published',
+                 'reason': (
+                   'published and verified in '
+                   ~ bootstrap_controller_hub_pub_dest_repo_name
+                 )
+               }]
+          }}

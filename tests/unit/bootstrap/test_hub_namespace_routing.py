@@ -1,8 +1,8 @@
-"""Original Bug 4: Hub namespace routing, reserved redhat, deps, unpinned reqs.
+"""Hub namespace routing, rh-certified dest, and disconnected redhat create.
 
 Static checks of the Hub publish manifest, dest-repo-only skip / copy-into
-validated path, reserved-namespace handling, kubernetes.core and ansible.eda
-availability, and unpinned generated Controller requirements.
+validated path, optional reserved-namespace handling, kubernetes.core and
+ansible.eda availability, and unpinned generated Controller requirements.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ MANIFEST = (
     ROOT / "roles/bootstrap_generate_playbook_repo/files/preflight_hub_collections.yml"
 )
 PUBLISH_ONE = ROOT / "roles/bootstrap_controller/tasks/publish_one_preflight_collection.yml"
+PUBLISH_ALL = ROOT / "roles/bootstrap_controller/tasks/publish_preflight_collections_to_hub.yml"
 DEFAULTS = ROOT / "roles/bootstrap_controller/defaults/main.yml"
 REQUIREMENTS_J2 = (
     ROOT / "roles/bootstrap_generate_playbook_repo/templates/requirements.yml.j2"
@@ -38,33 +39,54 @@ def test_kubernetes_core_and_ansible_eda_are_on_the_manifest() -> None:
         assert row["namespace"] != "redhat"
 
 
-def test_redhat_collections_route_to_rh_certified_and_never_create_namespace() -> None:
+def test_redhat_collections_route_to_rh_certified_and_allow_create() -> None:
     by_name = collections_by_name()
     redhat = [row for name, row in by_name.items() if name.startswith("redhat.")]
-    assert redhat, "expected redhat.* collections on the Hub manifest"
+    assert len(redhat) == 4, "expected four redhat.* collections on the Hub manifest"
     for row in redhat:
         assert row["namespace"] == "redhat"
         assert row["hub_publish_repository"] == "rh-certified"
         assert row["hub_publish"] is True
     text = MANIFEST.read_text(encoding="utf-8")
-    assert "never create the reserved" in text
-    assert "``redhat`` namespace" in text or "`redhat` namespace" in text
+    assert "create ``redhat`` namespace when missing" in text or "including ``redhat``" in text
+    assert "never create the reserved" not in text
 
 
-def test_reserved_namespaces_default_to_redhat() -> None:
+def test_reserved_namespaces_default_empty_for_disconnected() -> None:
     text = DEFAULTS.read_text(encoding="utf-8")
-    assert "bootstrap_controller_hub_reserved_namespaces:\n  - redhat" in text
+    assert "bootstrap_controller_hub_reserved_namespaces: []" in text
 
 
-def test_publish_never_creates_reserved_namespace() -> None:
+def test_publish_creates_missing_namespace_unless_reserved() -> None:
     text = PUBLISH_ONE.read_text(encoding="utf-8")
-    assert "Reserved namespaces (redhat) are never created" in text
+    assert "hub_pub_reset_iteration_facts.yml" in text
     assert "bootstrap_controller_hub_pub_reserved_namespace" in text
-    assert "Skip reserved Hub namespace when missing" in text
+    assert "Block create when namespace is operator-reserved" in text
+    assert "Abort when namespace remains unavailable" in text
     start = text.index("- name: Publish preflight collection | Ensure Hub namespace exists")
     end = text.index("- name:", start + len("- name:"))
     ensure = text[start:end]
     assert "not (bootstrap_controller_hub_pub_reserved_namespace | bool)" in ensure
+    assert "failed_when: false" in ensure
+
+
+def test_upload_gated_on_should_publish_and_via_staging() -> None:
+    text = PUBLISH_ONE.read_text(encoding="utf-8")
+    upload = text[
+        text.index("Upload to staging (no wait") : text.index(
+            "Resolve pulp href for collection version"
+        )
+    ]
+    assert "bootstrap_controller_hub_pub_should_publish | bool" in upload
+    assert "bootstrap_controller_hub_pub_via_staging | default(false) | bool" in upload
+
+
+def test_incomplete_phase_fails_when_collections_unavailable() -> None:
+    text = PUBLISH_ALL.read_text(encoding="utf-8")
+    assert "Init per-collection outcome ledger" in text
+    assert "Fail when selected collections remain unavailable" in text
+    assert "skipped_prerequisite" in text
+    assert "bootstrap_controller_hub_preflight_publish_incomplete" in text
 
 
 def test_already_present_is_destination_repo_only() -> None:
@@ -72,7 +94,7 @@ def test_already_present_is_destination_repo_only() -> None:
     assert "Only the destination repo counts" in text
     decide = text[
         text.index("Decide whether already present") : text.index(
-            "Decide publish vs skip"
+            "Decide whether to attempt publish"
         )
     ]
     assert "equalto" in decide

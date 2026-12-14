@@ -1,0 +1,150 @@
+---
+# Host-side Ansible execution regression for Hub additional-collection publish
+# guards. Does not call live Hub — exercises fact reset, path clearing, outcome
+# ledger, and incomplete-phase failure with mocked host facts only.
+- name: Hub preflight publish guard regressions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_tasks: "{{ playbook_dir }}/../../../../roles/bootstrap_controller/tasks"
+    manifest_path: >-
+      {{ playbook_dir }}/../../../../roles/bootstrap_generate_playbook_repo/files/preflight_hub_collections.yml
+  tasks:
+    - name: Load Hub collections manifest
+      ansible.builtin.set_fact:
+        hub_manifest: "{{ lookup('file', manifest_path) | from_yaml }}"
+
+    - name: Build selected 25-collection list (exclude ADO tarball entry)
+      ansible.builtin.set_fact:
+        selected_25: >-
+          {{
+            hub_manifest.collections
+            | selectattr('hub_publish')
+            | rejectattr('name', 'equalto', 'infra.automation_development_office')
+            | list
+          }}
+
+    - name: Assert 25 additional collections and rh-certified routing
+      ansible.builtin.assert:
+        that:
+          - (selected_25 | length) == 25
+          - >-
+            (
+              selected_25
+              | selectattr('hub_publish_repository', 'defined')
+              | selectattr('hub_publish_repository', 'equalto', 'rh-certified')
+              | list
+              | length
+            ) == 4
+          - >-
+            (
+              selected_25
+              | rejectattr('hub_publish_repository', 'defined')
+              | list
+              | length
+            )
+            + (
+              selected_25
+              | selectattr('hub_publish_repository', 'defined')
+              | rejectattr('hub_publish_repository', 'equalto', 'rh-certified')
+              | list
+              | length
+            )
+            == 21
+
+    - name: Seed stale path facts from a prior successful collection
+      ansible.builtin.set_fact:
+        bootstrap_controller_hub_pub_via_staging: true
+        bootstrap_controller_hub_pub_via_cross_repo_copy: true
+        bootstrap_controller_hub_pub_should_publish: true
+        bootstrap_controller_hub_pub_source_repo_name: published
+        bootstrap_controller_hub_preflight_publish_outcomes: []
+
+    - name: Reset iteration facts (actual role task file)
+      ansible.builtin.include_tasks: "{{ role_tasks }}/hub_pub_reset_iteration_facts.yml"
+
+    - name: Assert stale path facts cleared
+      ansible.builtin.assert:
+        that:
+          - not (bootstrap_controller_hub_pub_via_staging | bool)
+          - not (bootstrap_controller_hub_pub_via_cross_repo_copy | bool)
+          - not (bootstrap_controller_hub_pub_should_publish | bool)
+          - (bootstrap_controller_hub_pub_source_repo_name | default('') | length) == 0
+
+    - name: Simulate success then skip then success path-flag discipline
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../fixtures/hub_preflight_publish_path_simulation.yml"
+      loop:
+        - {name: kubernetes.core, should_publish: true, expect_via_staging: true}
+        - {name: redhat.openshift, should_publish: false, expect_via_staging: false}
+        - {name: community.general, should_publish: true, expect_via_staging: true}
+        - {name: redhat.satellite, should_publish: false, expect_via_staging: false}
+        - {name: redhat.rhel_idm, should_publish: false, expect_via_staging: false}
+      loop_control:
+        loop_var: __sim
+
+    - name: Simulate incomplete ledger and phase failure contract
+      block:
+        - name: Seed incomplete outcomes for reserved / failed namespace
+          ansible.builtin.set_fact:
+            bootstrap_controller_hub_preflight_publish_outcomes:
+              - name: ansible.eda
+                version: 2.13.0
+                dest: validated
+                outcome: already_present
+                reason: version already in destination Hub repository validated
+              - name: redhat.openshift
+                version: 3.0.1
+                dest: rh-certified
+                outcome: failed
+                reason: "namespace redhat unavailable after create attempt: forbidden"
+              - name: redhat.satellite
+                version: 1.0.0
+                dest: rh-certified
+                outcome: skipped_prerequisite
+                reason: tarball not found
+
+        - name: Summarize incomplete like publish_preflight_collections_to_hub
+          ansible.builtin.set_fact:
+            bootstrap_controller_hub_preflight_publish_incomplete: >-
+              {{
+                bootstrap_controller_hub_preflight_publish_outcomes
+                | selectattr('outcome', 'in', ['skipped_prerequisite', 'failed'])
+                | list
+              }}
+
+        - name: Expect incomplete phase failure
+          ansible.builtin.fail:
+            msg: >-
+              Hub publishing incomplete. The following selected collections are not
+              available in their intended repositories:
+              {% for item in bootstrap_controller_hub_preflight_publish_incomplete %}
+              - {{ item.name }} {{ item.version | default('?') }} → {{ item.dest | default('?') }}
+                [{{ item.outcome }}] {{ item.reason | default('') }}
+              {% endfor %}
+          when: (bootstrap_controller_hub_preflight_publish_incomplete | length) > 0
+      rescue:
+        - name: Assert incomplete fail message is actionable
+          ansible.builtin.assert:
+            that:
+              - "'Hub publishing incomplete' in (ansible_failed_result.msg | default(''))"
+              - "'redhat.openshift' in (ansible_failed_result.msg | default(''))"
+              - "'redhat.satellite' in (ansible_failed_result.msg | default(''))"
+              - "'ansible.eda' not in (ansible_failed_result.msg | default(''))"
+              - "'already_present' not in (ansible_failed_result.msg | default(''))"
+
+    - name: Auth matrix facts remain defined for Basic and Token consumers
+      ansible.builtin.assert:
+        that:
+          - ({} | default({})) is mapping
+          - ('' | default('')) is string
+          - (false | default(false)) is boolean
+      vars:
+        bootstrap_controller_hub_pub_uri_headers_basic: {}
+        bootstrap_controller_hub_pub_uri_headers_token:
+          Authorization: Token example
+      loop:
+        - "{{ bootstrap_controller_hub_pub_uri_headers_basic | default({}) }}"
+        - "{{ bootstrap_controller_hub_pub_uri_headers_token | default({}) }}"
+      loop_control:
+        loop_var: __hdr

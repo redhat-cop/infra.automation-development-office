@@ -1,0 +1,22 @@
+---
+# Reset transient Hub publish facts so include_tasks loop iterations cannot
+# inherit via_staging / via_cross_repo_copy / should_publish from a prior item.
+# Called at the start of every publish_one_preflight_collection.yml iteration.
+
+- name: Hub publish iteration | Clear transient execution facts
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_should_publish: false
+    bootstrap_controller_hub_pub_via_staging: false
+    bootstrap_controller_hub_pub_via_cross_repo_copy: false
+    bootstrap_controller_hub_pub_already_present: false
+    bootstrap_controller_hub_pub_in_other_repo: false
+    bootstrap_controller_hub_pub_reserved_namespace: false
+    bootstrap_controller_hub_pub_namespace_ok: false
+    bootstrap_controller_hub_pub_source_repo_name: ""
+    bootstrap_controller_hub_pub_async_task: ""
+    bootstrap_controller_hub_pub_tarball: ""
+    bootstrap_controller_hub_pub_tarball_size: 0
+    bootstrap_controller_hub_pub_version: ""
+    bootstrap_controller_hub_pub_dest_repo_name: ""
+    bootstrap_controller_hub_pub_outcome: ""
+    bootstrap_controller_hub_pub_outcome_reason: ""
