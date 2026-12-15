@@ -528,6 +528,18 @@ ansible_dispatch_ignore_galaxy_cert: {{ bootstrap_generate_env_vars_ignore_galax
 bootstrap_controller_ignore_galaxy_cert: {{ bootstrap_generate_env_vars_ignore_galaxy_cert | lower }}
 generate_playbook_repo_galaxy_ignore_certs: {{ bootstrap_generate_env_vars_ignore_galaxy_cert | lower }}
 
+{# Controller Git TLS is independent of Preflight git.skip_tls_verify.
+   Only an explicit preflight git.controller_skip_tls_verify: true opts in.
+   Legacy imports / omitted keys default false. #}
+{% set bootstrap_generate_env_vars_controller_git_skip_tls =
+    preflight_git.controller_skip_tls_verify
+    | default(false)
+    | bool
+    if bootstrap_generate_env_vars_preflight is defined
+    else false
+%}
+bootstrap_controller_git_skip_tls_verify: {{ bootstrap_generate_env_vars_controller_git_skip_tls | lower }}
+
 aap_version: {{ bootstrap_generate_env_vars_aap_version_number | trim }}
 
 controller_validate_certs: {{ bootstrap_generate_env_vars_aap_validate_certs | lower }}
@@ -793,7 +805,7 @@ controller_bootstrap_controller_credentials:
     inputs:
       host: "{{ preflight_container_registry_credential.host | regex_replace('^https?://', '') }}"
       username: "{% raw %}{{ '{{ vault_galaxy_registry_username | default(vault_controller_username | default(\"admin\")) }}' }}{% endraw %}"
-      password: "{% raw %}{{ '{{ vault_galaxy_registry_password | default(vault_galaxy_hub_token) }}' }}{% endraw %}"
+      password: "{% raw %}{{ '{{ vault_galaxy_registry_password | default(vault_controller_password) }}' }}{% endraw %}"
       verify_ssl: {{ preflight_container_registry_credential.verify_ssl | default(true) | bool | lower }}
 {% endif %}
 {% for extra_credential in bootstrap_generate_env_vars_aap_additional_credentials %}

@@ -9,9 +9,28 @@ vault_controller_username: "{{ preflight_aap.admin_username | default('admin', t
 vault_controller_password: "{{ preflight_aap.admin_password | default('', true) if bootstrap_generate_env_vars_preflight is defined else bootstrap_generate_env_vars_prompt_aap_password.user_input }}"
 vault_controller_vault_password: "{{ preflight_aap.vault_password | default(preflight_aap.admin_password | default('', true), true) if bootstrap_generate_env_vars_preflight is defined else bootstrap_generate_env_vars_prompt_aap_password.user_input }}"
 vault_controller_git_token: "{{ preflight_git.token | default('', true) if bootstrap_generate_env_vars_preflight is defined else (bootstrap_generate_env_vars_prompt_aap_project_scm_token.user_input | default('', true)) }}"
-{# Hub/Galaxy API token is separate from Controller OAuth (General tab).
-   Shared token is optional; per-credential tokens win when set. #}
-{% set preflight_galaxy_hub_token = preflight_aap.galaxy_hub_token | default('', true) %}
+{# Hub/Galaxy API token: explicit override, else inherit General OAuth for same-instance
+   private Automation Hub only. Never inherit for console.redhat.com / galaxy.ansible.com /
+   a different hub_hostname. Container registry password never falls back to OAuth. #}
+{% set preflight_oauth_token = preflight_aap.oauth_token | default('', true) %}
+{% set preflight_galaxy_explicit = preflight_aap.galaxy_hub_token | default('', true) %}
+{% set preflight_aap_host = (preflight_aap.hostname | default('', true)) | trim | regex_replace('^https?://', '') | regex_replace('/+$', '') | lower %}
+{% set preflight_hub_host = (preflight_aap.hub_hostname | default(preflight_aap.hostname | default('', true), true)) | trim | regex_replace('^https?://', '') | regex_replace('/+$', '') | lower %}
+{% set preflight_galaxy_inherit_eligible = (
+      preflight_galaxy_explicit | length == 0
+      and preflight_oauth_token | length > 0
+      and preflight_aap_host | length > 0
+      and preflight_hub_host == preflight_aap_host
+      and ('console.redhat.com' not in preflight_hub_host)
+      and ('cloud.redhat.com' not in preflight_hub_host)
+      and preflight_hub_host != 'galaxy.ansible.com'
+      and not preflight_hub_host.endswith('.galaxy.ansible.com')
+    ) %}
+{% set preflight_galaxy_hub_token = (
+      preflight_galaxy_explicit
+      if preflight_galaxy_explicit | length > 0
+      else (preflight_oauth_token if preflight_galaxy_inherit_eligible else '')
+    ) %}
 {% set preflight_galaxy_credentials = preflight_aap.galaxy_credentials | default([]) %}
 {% set preflight_galaxy_registry = preflight_aap.container_registry_credential | default({}) %}
 vault_galaxy_hub_token: "{{ preflight_galaxy_hub_token }}"
@@ -27,7 +46,7 @@ vault_galaxy_credential_tokens:
 vault_galaxy_credential_tokens: {}
 {% endif %}
 vault_galaxy_registry_username: "{{ preflight_galaxy_registry.username | default(preflight_aap.admin_username | default('admin', true), true) }}"
-vault_galaxy_registry_password: "{{ preflight_galaxy_registry.password | default(preflight_galaxy_hub_token, true) }}"
+vault_galaxy_registry_password: "{{ preflight_galaxy_registry.password | default(preflight_aap.admin_password | default('', true), true) }}"
 {% set preflight_galaxy_user = preflight_aap.galaxy_user_account | default({}) %}
 vault_galaxy_user_password: "{{ preflight_galaxy_user.password | default('', true) }}"
 {% if preflight_aap_additional_credentials | length > 0 %}

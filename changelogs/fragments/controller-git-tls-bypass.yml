@@ -1,0 +1,14 @@
+---
+bugfixes:
+  - bootstrap_controller - Add explicit opt-in Controller Git TLS bypass via
+    ``bootstrap_controller_git_skip_tls_verify`` (from Preflight
+    ``git.controller_skip_tls_verify``). When enabled, GET/merge/PATCH
+    ``AWX_TASK_ENV.GIT_SSL_NO_VERIFY`` without overwriting unrelated job
+    environment keys. Defaults false; never inherited from Preflight
+    ``git.skip_tls_verify``. Surface guidance when Controller already skips
+    Git TLS while Preflight did not request bypass. Improve certificate
+    failure diagnostics on project sync without changing
+    ``project_sync_timeout``.
+  - bootstrap_generate_env_vars - Emit
+    ``bootstrap_controller_git_skip_tls_verify`` from
+    ``git.controller_skip_tls_verify`` only (default false).

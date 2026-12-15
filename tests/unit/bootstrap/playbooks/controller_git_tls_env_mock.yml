@@ -1,0 +1,34 @@
+---
+# yamllint disable rule:line-length
+# Ansible-executed Contoller Git TLS env merge against a local mock HTTP API.
+# Invoked by test_controller_git_tls_env_ansible.py. No live AAP.
+- name: Contoller Git TLS env merge against mock API
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    controller_host: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_URL') }}"
+    controller_username: admin
+    controller_password: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_PASSWORD') | default('adminpass', true) }}"
+    controller_oauthtoken: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_OAUTH') | default('oauth-token', true) }}"
+    controller_validate_certs: false
+    bootstrap_controller_git_skip_tls_verify: "{{ lookup('env', 'ADO_MOCK_GIT_TLS_BYPASS') | default('true', true) | bool }}"
+    controller_projects: >-
+      {{
+        [{'name': 'DEV-project'}]
+        if (lookup('env', 'ADO_MOCK_CONTROLLER_PROJECTS') | default('1', true) | int) > 0
+        else []
+      }}
+    ado_bc_tasks: "{{ lookup('env', 'ADO_BOOTSTRAP_CONTROLLER_TASKS') }}"
+  tasks:
+    - name: Run Contoller Git TLS env tasks
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/controller_git_tls_env.yml"
+
+    - name: Record outcome facts for the Python harness
+      ansible.builtin.debug:
+        msg:
+          get_ok: "{{ bootstrap_controller_jobs_settings_get_ok | default(false) }}"
+          bypass: "{{ bootstrap_controller_git_skip_tls_verify | default(false) }}"
+          already_present: "{{ bootstrap_controller_git_ssl_no_verify_present | default(false) }}"
+          patched: "{{ bootstrap_controller_jobs_settings_patch is defined and bootstrap_controller_jobs_settings_patch is not skipped }}"
+          patch_status: "{{ bootstrap_controller_jobs_settings_patch.status | default('skipped') }}"

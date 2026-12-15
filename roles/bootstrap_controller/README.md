@@ -63,6 +63,7 @@ Automation Development Office
 | `bootstrap_controller_credential_retry_delay` | Seconds between credential create retries. Defaults to `10`. |
 | `bootstrap_controller_project_retries` | Extra attempts for one project when the Controller gateway returns 504. Defaults to `4`. |
 | `bootstrap_controller_project_retry_delay` | Seconds between project create retries. Defaults to `10`. |
+| `bootstrap_controller_git_skip_tls_verify` | When `true`, GET Contoller jobs settings, validate HTTP 200 and a dictionary-shaped `AWX_TASK_ENV`, merge `GIT_SSL_NO_VERIFY=true` without clearing unrelated keys, PATCH only when needed, and verify the PATCH response before reporting success. Fail with actionable guidance when requested bypass cannot be applied. Defaults to `false` (never mutates Contoller settings). Set only from Preflight `git.controller_skip_tls_verify` — never from Preflight `git.skip_tls_verify`. Prefer trusting the Git CA via the AAP Operator `bundle_cacert_secret`. |
 | `bootstrap_controller_host_retries` | Extra attempts for one host when the Controller gateway returns 504. Defaults to `4`. |
 | `bootstrap_controller_host_retry_delay` | Seconds between host create retries. Defaults to `10`. |
 | `bootstrap_controller_group_retries` | Extra attempts for one group when the Controller gateway returns 504. Defaults to `4`. |

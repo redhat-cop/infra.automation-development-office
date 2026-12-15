@@ -354,18 +354,11 @@
           )
         }}
       username: "{{ vault_controller_username | default(controller_username | default('admin')) }}"
+      # Registry auth is independent of Galaxy/OAuth Hub API tokens.
       password: >-
         {{
           vault_galaxy_registry_password
-          | default(
-              vault_galaxy_hub_token
-              | default(
-                  vault_controller_oauthtoken
-                  | default(vault_controller_password | default(controller_password), true),
-                  true
-                ),
-              true
-            )
+          | default(vault_controller_password | default(controller_password), true)
         }}
       verify_ssl: false
   when:

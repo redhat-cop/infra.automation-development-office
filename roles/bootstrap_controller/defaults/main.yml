@@ -125,6 +125,11 @@ bootstrap_controller_hub_force_ado_collection_update: false
 bootstrap_controller_hub_update_collection_only: false
 bootstrap_controller_ignore_galaxy_cert: false
 ansible_dispatch_ignore_galaxy_cert: false
+# Opt-in only. When true, merge GIT_SSL_NO_VERIFY=true into Controller
+# AWX_TASK_ENV (Controller-wide job environment). Never inherited from
+# Preflight git.skip_tls_verify. Prefer trusting the Git CA via
+# bundle_cacert_secret for production.
+bootstrap_controller_git_skip_tls_verify: false
 # When true: only generate group_vars (vars/vault) and optionally git-push them.
 # Skips playbook regeneration and Contoller object apply.
 bootstrap_controller_vars_only: false
