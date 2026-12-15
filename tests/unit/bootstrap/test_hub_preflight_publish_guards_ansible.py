@@ -59,6 +59,8 @@ SELECTED_LIVE = [
     "ansible.platform",
     "ansible.hub",
     "containers.podman",
+    "middleware_automation.keycloak",
+    "middleware_automation.common",
 ]
 
 
@@ -97,7 +99,7 @@ def test_ansible_hub_preflight_publish_guards_playbook() -> None:
         assert "Assert incomplete fail message is actionable" in proc.stdout
 
 
-def test_manifest_covers_live_selected_25() -> None:
+def test_manifest_covers_live_selected_hub_publishables() -> None:
     data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
     by_name = {
         row["name"]: row
@@ -105,7 +107,8 @@ def test_manifest_covers_live_selected_25() -> None:
         if row.get("hub_publish")
         and row["name"] != "infra.automation_development_office"
     }
-    assert len(by_name) == 25
+    # Do not hard-code the collection count — grow with SELECTED_LIVE / manifest.
+    assert len(by_name) == len(SELECTED_LIVE)
     assert set(SELECTED_LIVE) == set(by_name)
     validated = [
         n
@@ -117,14 +120,16 @@ def test_manifest_covers_live_selected_25() -> None:
         for n, row in by_name.items()
         if row.get("hub_publish_repository") == "rh-certified"
     ]
-    assert len(validated) == 21
     assert len(certified) == 4
+    assert len(validated) == len(by_name) - len(certified)
     assert set(certified) == {
         "redhat.openshift",
         "redhat.satellite",
         "redhat.rhel_idm",
         "redhat.rhel_system_roles",
     }
+    assert "middleware_automation.keycloak" in by_name
+    assert "middleware_automation.common" in by_name
 
 
 def test_reset_and_upload_guard_source_contracts() -> None:

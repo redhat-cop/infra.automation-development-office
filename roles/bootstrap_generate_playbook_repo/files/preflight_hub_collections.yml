@@ -230,6 +230,24 @@ collections:
     hub_publish: true
     force_when_exists: false
 
+  # ADO galaxy.yml dependency (>=2.0.0) + transitive common — required for Keycloak / RHBK roles
+  # and Contoller project sync when Hub is the collection source.
+  - tarball_glob: middleware_automation-keycloak-*.tar.gz
+    name: middleware_automation.keycloak
+    namespace: middleware_automation
+    collection: keycloak
+    controller_requirements: true
+    hub_publish: true
+    force_when_exists: false
+
+  - tarball_glob: middleware_automation-common-*.tar.gz
+    name: middleware_automation.common
+    namespace: middleware_automation
+    collection: common
+    controller_requirements: true
+    hub_publish: true
+    force_when_exists: false
+
 # Contoller project sync installs ONLY what Hub/Galaxy credentials can resolve.
 # Do NOT list collections that are missing from Private Hub (sync fails the whole
 # requirements.yml). Bundle these on the Contoller EE (or publish to Hub) when a
