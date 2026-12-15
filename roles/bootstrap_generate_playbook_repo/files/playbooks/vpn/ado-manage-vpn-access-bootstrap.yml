@@ -49,7 +49,7 @@
     vpn_access_unifi_api_key: ""
     vpn_access_unifi_site: default
     vpn_access_unifi_validate_certs: false
-    vpn_access_unifi_vpn_server: 173.81.162.172
+    vpn_access_unifi_vpn_server: 184.15.245.219
     vpn_access_unifi_vpn_type: openvpn
     # Required for OpenVPN "Local" users shown under VPN Server in UniFi UI.
     vpn_access_unifi_tunnel_type: 3

@@ -82,7 +82,7 @@
                 ~ ' '
                 ~ bootstrap_controller_hub_ee_dest_inspect.stdout | default('')
               )
-              | hub_ee_inspect_error_kind
+              | infra.automation_development_office.hub_ee_inspect_error_kind
             )
           }}
 
@@ -94,6 +94,8 @@
           for {{ bootstrap_controller_hub_ee_dest_image }}
           (rc={{ bootstrap_controller_hub_ee_dest_inspect.rc | default('?') }}).
           This is not treated as a missing image.
+          Verify Hub registry username/password (often the AAP administrator password)
+          and that the registry host matches this AAP/Hub instance.
           stderr={{ bootstrap_controller_hub_ee_dest_inspect.stderr | default('') | regex_replace('(?i)(password|token|creds)=\\S+', '\\1=***') }}
       when:
         - (bootstrap_controller_hub_ee_dest_inspect.rc | default(1) | int) != 0
@@ -104,7 +106,7 @@
         bootstrap_controller_hub_ee_images_match: >-
           {{
             bootstrap_controller_hub_ee_src_inspect.stdout
-            | hub_ee_images_equivalent(
+            | infra.automation_development_office.hub_ee_images_equivalent(
                 bootstrap_controller_hub_ee_dest_inspect.stdout
               )
           }}

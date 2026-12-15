@@ -26,8 +26,8 @@ DOCUMENTATION = r"""
 """
 
 EXAMPLES = r"""
-  equivalent: "{{ src_inspect | hub_ee_images_equivalent(dest_inspect) }}"
-  kind: "{{ stderr | hub_ee_inspect_error_kind }}"
+  equivalent: "{{ src_inspect | infra.automation_development_office.hub_ee_images_equivalent(dest_inspect) }}"
+  kind: "{{ stderr | infra.automation_development_office.hub_ee_inspect_error_kind }}"
 """
 
 RETURN = r"""

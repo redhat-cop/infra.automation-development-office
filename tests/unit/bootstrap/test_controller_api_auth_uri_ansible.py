@@ -344,9 +344,19 @@ def test_source_contracts_no_ansible_controller_modules_for_hub_ee() -> None:
     assert "ensure_controller_credential_uri.yml" in ee
     assert "ensure_controller_ee_uri.yml" in ee
     assert "check_hub_ee_image_equivalence.yml" in ee
-    assert "hub_ee_images_equivalent" in (
+    equivalence = (
         ROOT / "roles/bootstrap_controller/tasks/check_hub_ee_image_equivalence.yml"
     ).read_text(encoding="utf-8")
+    # Must use FQCN — short filter names are not discoverable from role tasks
+    # without a play-level collections: entry (Preflight runtime failure mode).
+    assert (
+        "infra.automation_development_office.hub_ee_images_equivalent" in equivalence
+    )
+    assert (
+        "infra.automation_development_office.hub_ee_inspect_error_kind" in equivalence
+    )
+    assert "| hub_ee_images_equivalent(" not in equivalence
+    assert "| hub_ee_inspect_error_kind" not in equivalence
 
     org = ORG.read_text(encoding="utf-8")
     assert "\n  ansible.controller.organization:" not in org
