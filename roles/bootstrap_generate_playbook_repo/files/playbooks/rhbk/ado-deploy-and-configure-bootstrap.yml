@@ -98,6 +98,30 @@
 
   tasks:
     # ----- present: install -----
+    # Credential resolution must happen before namespace / OperatorGroup /
+    # Subscription mutations. Resolve into facts only (no Secret write yet).
+    # Pin the effective password so install_rhbk cannot silently regenerate a
+    # conflicting value if this play is interrupted and resumed.
+    - name: ADO | Resolve RHBK install credentials before infrastructure
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.install_rhbk
+        tasks_from: guard_and_resolve_db_credentials.yml
+      when: (state | default('present')) == 'present'
+
+    - name: ADO | Pin resolved RHBK database password for the remainder of this play
+      ansible.builtin.set_fact:
+        ocp_rhbk_db_password: "{{ ocp_rhbk_db_password_effective }}"
+        rhbk_db_password: "{{ ocp_rhbk_db_password_effective }}"
+        ocp_rhbk_db_user: >-
+          {{
+            ocp_rhbk_db_user_effective
+            | default(ocp_rhbk_db_user | default('keycloak'))
+          }}
+      no_log: true
+      when:
+        - (state | default('present')) == 'present'
+        - (ocp_rhbk_db_password_effective | default('') | string | trim | length) > 0
+
     - name: ADO | Ensure RHBK namespace exists
       ansible.builtin.include_role:
         name: infra.automation_development_office.ocp_namespace

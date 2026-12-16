@@ -2979,10 +2979,16 @@ def merge_component(component, cfg):
                 vault_data["rhbk_admin_password"] = QuotedString(str(_admin_password))
                 vault_data["ocp_rhbk_admin_password"] = QuotedString(str(_admin_password))
                 vault_data_changed = True
-            # Client/realm/idp against an existing Keycloak may reuse vault from a
-            # prior install. Fresh OpenShift/standalone installs must supply secrets.
-            _rhbk_installing = rhbk_standalone_selected or not bool(
-                _rhbk_existing_ops.intersection(rhbk_opts_lower)
+            # Explicit Install (alone or with realm/client/…) always validates
+            # installation requirements. Realm/client/idp-only against an existing
+            # Keycloak may reuse vault from a prior install and does not require
+            # a database password. Empty options keep the historic "installing"
+            # default so CLI runs without options still validate admin.
+            _rhbk_explicit_install = "install" in rhbk_opts_lower
+            _rhbk_installing = (
+                rhbk_standalone_selected
+                or _rhbk_explicit_install
+                or not bool(_rhbk_existing_ops.intersection(rhbk_opts_lower))
             )
             if _rhbk_installing and not first_present(
                 vault_data.get("vault_rhbk_admin_password"),
@@ -2993,6 +2999,30 @@ def merge_component(component, cfg):
                     "rhbk",
                     "component_config.rhbk.admin_password",
                 )
+            _db_user = first_present(
+                public_values.get("db_user"),
+                public_values.get("rhbk_db_user"),
+            )
+            if _db_user is not None and str(_db_user).strip():
+                vars_data["rhbk_db_user"] = str(_db_user).strip()
+                vars_data["ocp_rhbk_db_user"] = str(_db_user).strip()
+                vars_data["components_env"]["rhbk"]["rhbk_db_user"] = str(
+                    _db_user
+                ).strip()
+                vars_data_changed = True
+            _pg_size = first_present(
+                public_values.get("postgres_storage_size"),
+                public_values.get("db_storage_size"),
+            )
+            if _pg_size is not None and str(_pg_size).strip():
+                vars_data["postgres_storage_size"] = str(_pg_size).strip()
+                vars_data["components_env"]["rhbk"]["postgres_storage_size"] = str(
+                    _pg_size
+                ).strip()
+                vars_data_changed = True
+            # Database password: Quay-style. Custom value → vault. Blank on
+            # install is allowed — install_rhbk resolves (reuse Secret / generate).
+            # Configuration-only ops never require a database password.
             _db_password = first_present(
                 secret_values.get("db_password"),
                 secret_values.get("rhbk_db_password"),
@@ -3003,26 +3033,16 @@ def merge_component(component, cfg):
                 if str(_db_password).strip() in ("changeme-db", "change-me-db"):
                     raise SystemExit(
                         "rhbk: db_password must not be the historic default "
-                        "'changeme-db'. Set component_config.rhbk.db_password."
+                        "'changeme-db'. Set component_config.rhbk.db_password "
+                        "to a custom value, or leave it blank for automatic "
+                        "management (reuse existing Secret or generate once)."
                     )
                 vars_data["rhbk_db_password"] = vault_ref("vault_rhbk_db_password")
                 vars_data["ocp_rhbk_db_password"] = vault_ref("vault_rhbk_db_password")
                 vault_data["vault_rhbk_db_password"] = QuotedString(str(_db_password).strip())
                 vault_data["rhbk_db_password"] = QuotedString(str(_db_password).strip())
                 vault_data_changed = True
-            if (
-                _rhbk_installing
-                and not rhbk_standalone_selected
-                and not first_present(
-                    vault_data.get("vault_rhbk_db_password"),
-                    vault_data.get("rhbk_db_password"),
-                    vars_data.get("rhbk_db_password"),
-                )
-            ):
-                fail_missing_password(
-                    "rhbk",
-                    "component_config.rhbk.db_password",
-                )
+
             # TLS mode from preflight (edge default; cert-manager or manual PEM opt-in).
             tls_mode = str(
                 first_present(public_values.get("tls_mode"), "edge")

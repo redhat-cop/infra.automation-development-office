@@ -6,27 +6,16 @@
       - ocp_rhbk_hostname is defined and (ocp_rhbk_hostname | string | length) > 0
     fail_msg: "name_space and ocp_rhbk_hostname are required."
 
-- name: Guard — Keycloak admin password must be set (no built-in default)
-  ansible.builtin.assert:
-    that:
-      - (ocp_rhbk_admin_password | default('') | string | trim | length) > 0
-    fail_msg: >-
-      No Keycloak admin password was provided. Set the RHBK admin password in the
-      bootstrap (preflight component_config.rhbk.admin_password) so it reaches
-      rhbk_admin_password / vault_rhbk_admin_password. There is no default.
-
-- name: Guard — Keycloak database password must be set (no built-in default)
-  ansible.builtin.assert:
-    that:
-      - (ocp_rhbk_db_password | default('') | string | trim | length) > 0
-    fail_msg: >-
-      No Keycloak database password was provided. Set
-      component_config.rhbk.db_password (or rhbk_db_password) in preflight.
-      There is no default database password.
-
 # -----------------------
 # Secrets: DB + Admin
+# Resolve DB credentials before Secret / Postgres / Keycloak mutations.
+# The OpenShift deploy playbook also runs guard_and_resolve_db_credentials.yml
+# before namespace and operator creation, then pins the effective password so
+# this include does not regenerate a conflicting value.
 # -----------------------
+
+- name: Guard admin password and resolve RHBK database credentials
+  ansible.builtin.include_tasks: guard_and_resolve_db_credentials.yml
 
 - name: Create Keycloak DB Secret
   kubernetes.core.k8s:
@@ -39,8 +28,9 @@
         namespace: "{{ name_space }}"
       type: Opaque
       stringData:
-        username: "{{ ocp_rhbk_db_user }}"
-        password: "{{ ocp_rhbk_db_password }}"
+        username: "{{ ocp_rhbk_db_user_effective }}"
+        password: "{{ ocp_rhbk_db_password_effective }}"
+  no_log: true
 
 - name: Create Keycloak bootstrap ADMIN Secret (used by spec.bootstrapAdmin.user.secret)
   kubernetes.core.k8s:

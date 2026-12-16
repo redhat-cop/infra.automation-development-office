@@ -22,7 +22,8 @@ Automation Development Office
 | `name_space` | OpenShift namespace (default `keycloak`) |
 | `ocp_rhbk_hostname` | Route hostname for Keycloak |
 | `rhbk_hostname` | Standalone hostname (`KC_HOSTNAME`) |
-| `rhbk_admin_password` / `rhbk_db_password` | Admin and Postgres passwords. Both are **required — no default** (including no `changeme-db`). Set them in the bootstrap / preflight. |
+| `rhbk_admin_password` | Keycloak bootstrap admin password. **Required — no default.** Set in preflight `component_config.rhbk.admin_password`. |
+| `rhbk_db_password` / `ocp_rhbk_db_password` | PostgreSQL password. **No shipped default** (including no `changeme-db`). Empty: the role reuses `keycloak-db-secret`, or generates a strong password on first install and stores it in that Secret. An existing database whose password cannot be found (or a custom password that conflicts with the Secret) stops the run. Never deletes the StatefulSet / PVC / Secret to work around credentials. The OpenShift deploy playbook resolves and pins this value before namespace / operator creation so a resumed run cannot silently generate a conflicting password. |
 | `event_metrics_user_enabled` / `install_rhbk_event_metrics_user_enabled` | Enable native RHBK user-event metrics (`keycloak_user_events_total`) for Grafana login panels. Default `false` — requires RHBK **26.2+** (`user-event-metrics` feature). Enabling on `stable-v26.0` crash-loops. |
 | `install_rhbk_user_event_metrics_feature` | Set CR `features.enabled: [user-event-metrics]` when event metrics are on (default follows event-metrics flag). |
 | `install_rhbk_event_metrics_user_events` | Comma-separated events (default `login,logout,register,refresh_token,code_to_token`) |

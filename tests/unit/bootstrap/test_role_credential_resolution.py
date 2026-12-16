@@ -21,6 +21,7 @@ import yaml
 
 ROLES = Path(__file__).resolve().parents[3] / "roles"
 QUAY_VALUES = ROLES / "ocp_quay" / "tasks" / "resolve_db_credentials_values.yml"
+RHBK_VALUES = ROLES / "install_rhbk" / "tasks" / "resolve_db_credentials_values.yml"
 
 ANSIBLE = shutil.which("ansible-playbook") or str(Path.home() / ".local" / "bin" / "ansible-playbook")
 
@@ -29,7 +30,7 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
 
 
-def _run_quay(tmp_path: Path, **inputs) -> subprocess.CompletedProcess[str]:
+def _run_values(tmp_path: Path, values_file: Path, out_expr: str, **inputs) -> subprocess.CompletedProcess[str]:
     play = tmp_path / "play.yml"
     play.write_text(
         textwrap.dedent(
@@ -37,15 +38,15 @@ def _run_quay(tmp_path: Path, **inputs) -> subprocess.CompletedProcess[str]:
             - hosts: localhost
               gather_facts: false
               vars:
+                postgres_secret_name: keycloak-db-secret
                 ocp_quay_db_credentials_secret: quay-db-credentials
               tasks:
-                - ansible.builtin.include_tasks: {QUAY_VALUES}
+                - ansible.builtin.include_tasks: {values_file}
                   vars: {json.dumps(inputs)}
                 - ansible.builtin.copy:
                     dest: {tmp_path}/out.json
                     content: >-
-                      {{{{ {{'password': ocp_quay_db_password_effective,
-                      'key': ocp_quay_database_secret_key_effective}} | to_json }}}}
+                      {{{{ {out_expr} | to_json }}}}
                   no_log: true
             """
         ),
@@ -53,6 +54,24 @@ def _run_quay(tmp_path: Path, **inputs) -> subprocess.CompletedProcess[str]:
     )
     env = {**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False", "ANSIBLE_HOME": str(tmp_path / "ah")}
     return subprocess.run([ANSIBLE, str(play)], capture_output=True, text=True, env=env, check=False)
+
+
+def _run_quay(tmp_path: Path, **inputs) -> subprocess.CompletedProcess[str]:
+    return _run_values(
+        tmp_path,
+        QUAY_VALUES,
+        "{'password': ocp_quay_db_password_effective, 'key': ocp_quay_database_secret_key_effective}",
+        **inputs,
+    )
+
+
+def _run_rhbk(tmp_path: Path, **inputs) -> subprocess.CompletedProcess[str]:
+    return _run_values(
+        tmp_path,
+        RHBK_VALUES,
+        "{'password': ocp_rhbk_db_password_effective, 'user': ocp_rhbk_db_user_effective}",
+        **inputs,
+    )
 
 
 def _result(tmp_path: Path) -> dict:
@@ -119,6 +138,160 @@ class TestQuayDatabaseCredentials:
 
 def _text(*parts: str) -> str:
     return (ROLES.joinpath(*parts)).read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible-playbook not installed")
+class TestRhbkDatabaseCredentials:
+    base = {"ocp_rhbk_db_credentials_data": {}}
+
+    def test_fresh_install_generates_strong_password(self, tmp_path: Path) -> None:
+        proc = _run_rhbk(tmp_path, **self.base, ocp_rhbk_postgres_exists=False)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        out = _result(tmp_path)
+        assert len(out["password"]) >= 32 and out["password"].isalnum()
+        assert out["user"] == "keycloak"
+
+    def test_supplied_password_wins(self, tmp_path: Path) -> None:
+        proc = _run_rhbk(
+            tmp_path,
+            **self.base,
+            ocp_rhbk_postgres_exists=False,
+            ocp_rhbk_db_password="synthetic-supplied-rhbk-db",
+            ocp_rhbk_db_user="kc_custom",
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _result(tmp_path) == {
+            "password": "synthetic-supplied-rhbk-db",
+            "user": "kc_custom",
+        }
+
+    def test_stored_secret_is_reused_so_reruns_do_not_rotate(self, tmp_path: Path) -> None:
+        proc = _run_rhbk(
+            tmp_path,
+            ocp_rhbk_db_credentials_data={
+                "password": _b64("synthetic-stored-rhbk-db"),
+                "username": _b64("keycloak"),
+            },
+            ocp_rhbk_postgres_exists=True,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _result(tmp_path) == {
+            "password": "synthetic-stored-rhbk-db",
+            "user": "keycloak",
+        }
+
+    def test_existing_database_with_unknown_password_fails_clearly(self, tmp_path: Path) -> None:
+        proc = _run_rhbk(tmp_path, **self.base, ocp_rhbk_postgres_exists=True)
+        assert proc.returncode != 0
+        combined = proc.stdout + proc.stderr
+        assert "password could not be found" in combined
+        assert "keycloak-db-secret" in combined
+
+    def test_conflicting_supplied_password_fails_clearly(self, tmp_path: Path) -> None:
+        proc = _run_rhbk(
+            tmp_path,
+            ocp_rhbk_db_credentials_data={
+                "password": _b64("synthetic-stored-rhbk-db"),
+                "username": _b64("keycloak"),
+            },
+            ocp_rhbk_postgres_exists=True,
+            ocp_rhbk_db_password="different-custom-password",
+        )
+        assert proc.returncode != 0
+        combined = proc.stdout + proc.stderr
+        assert "different" in combined.lower() or "conflict" in combined.lower() or "does not match" in combined or "different password" in combined
+
+
+def test_rhbk_install_resolves_credentials_before_secret_create() -> None:
+    tasks = _text("install_rhbk", "tasks", "install-rhbk-operator.yml")
+    assert "guard_and_resolve_db_credentials.yml" in tasks
+    assert tasks.index("guard_and_resolve_db_credentials.yml") < tasks.index(
+        "Create Keycloak DB Secret"
+    )
+    assert "changeme" not in tasks.lower()
+
+
+def test_rhbk_deploy_playbook_resolves_credentials_before_namespace_and_operator() -> None:
+    """Complete generated playbook path — not only mutations inside install_rhbk."""
+    playbook = (
+        ROLES
+        / "bootstrap_generate_playbook_repo"
+        / "files"
+        / "playbooks"
+        / "rhbk"
+        / "ado-deploy-and-configure-bootstrap.yml"
+    ).read_text(encoding="utf-8")
+    resolve_idx = playbook.index("guard_and_resolve_db_credentials.yml")
+    pin_idx = playbook.index("Pin resolved RHBK database password")
+    ns_idx = playbook.index("Ensure RHBK namespace exists")
+    og_idx = playbook.index("Create RHBK OperatorGroup")
+    sub_idx = playbook.index("Subscribe RHBK operator")
+    install_idx = playbook.index("Install RHBK Keycloak CR (OpenShift)")
+    assert resolve_idx < pin_idx < ns_idx < og_idx < sub_idx < install_idx
+    assert "ocp_rhbk_db_password: \"{{ ocp_rhbk_db_password_effective }}\"" in playbook
+
+
+def test_rhbk_guard_skips_reresolve_when_effective_password_already_pinned() -> None:
+    guard = _text("install_rhbk", "tasks", "guard_and_resolve_db_credentials.yml")
+    assert "ocp_rhbk_db_password_effective" in guard
+    assert "resolve_db_credentials.yml" in guard
+    # Skip re-resolve when an earlier playbook pin already set the effective value.
+    assert "when:" in guard
+    assert "| length) == 0" in guard or "length) == 0" in guard.replace(" ", "")
+
+
+@pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible-playbook not installed")
+def test_rhbk_pinned_effective_password_is_not_regenerated(tmp_path: Path) -> None:
+    """Interrupted install resume: pin then re-include guard — password must stay put."""
+    play = tmp_path / "play.yml"
+    guard = ROLES / "install_rhbk" / "tasks" / "guard_and_resolve_db_credentials.yml"
+    play.write_text(
+        textwrap.dedent(
+            f"""
+            - hosts: localhost
+              gather_facts: false
+              vars:
+                postgres_secret_name: keycloak-db-secret
+                ocp_rhbk_admin_password: Chosen-admin-1
+                ocp_rhbk_db_password: ''
+                ocp_rhbk_db_credentials_data: {{}}
+                ocp_rhbk_postgres_exists: false
+              tasks:
+                - ansible.builtin.set_fact:
+                    ocp_rhbk_db_password_effective: AlreadyPinnedPassword123456789012
+                    ocp_rhbk_db_user_effective: keycloak
+                  no_log: true
+                - ansible.builtin.include_tasks: {guard}
+                - ansible.builtin.copy:
+                    dest: {tmp_path}/out.json
+                    content: >-
+                      {{{{ {{'password': ocp_rhbk_db_password_effective}} | to_json }}}}
+                  no_log: true
+            """
+        ),
+        encoding="utf-8",
+    )
+    env = {**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False", "ANSIBLE_HOME": str(tmp_path / "ah")}
+    proc = subprocess.run([ANSIBLE, str(play)], capture_output=True, text=True, env=env, check=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(tmp_path)["password"] == "AlreadyPinnedPassword123456789012"
+
+
+@pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible-playbook not installed")
+def test_rhbk_admin_password_change_does_not_require_db_rotation(tmp_path: Path) -> None:
+    """Stored DB Secret is reused even when only the admin password is newly supplied."""
+    proc = _run_rhbk(
+        tmp_path,
+        ocp_rhbk_db_credentials_data={
+            "password": _b64("stable-db-password-unchanged"),
+            "username": _b64("keycloak"),
+        },
+        ocp_rhbk_postgres_exists=True,
+        ocp_rhbk_db_password="",
+        ocp_rhbk_admin_password="Brand-new-admin-password",
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _result(tmp_path)["password"] == "stable-db-password-unchanged"
 
 
 def test_quay_postgres_reads_its_password_from_the_credentials_secret() -> None:
