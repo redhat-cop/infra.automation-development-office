@@ -1,0 +1,59 @@
+---
+# yamllint disable rule:line-length
+# Without AAP analogue to Contoller workflow ``ADO | RHBK Workflow``.
+#
+# Architecture (one automation, two orchestrators):
+#   Using AAP:    Workflow Template → Job Templates → child playbooks → roles
+#   Without AAP:  this playbook     → import_playbook children → same roles
+#
+# Children stay independently executable for Day 2 (realm-only, federation-only, …).
+# This parent must NOT include roles directly — only conditional imports.
+#
+# Selection contract (authoritative):
+#   rhbk_selected_options — list from Preflight ``component_options.rhbk``
+#   (written to vars_rhbk.yml by overlay; also passable via -e).
+# Never infer operations from populated config, vault LDAP, or collection defaults.
+#
+# Failure: a failed child stops subsequent imports (Ansible default).
+# Variable / vault: each child loads its own vars_files; CLI -e env=… propagates.
+#
+# Contoller does not run this file — AAP uses the RHBK Workflow of individual JTs.
+- name: Deploy RHBK (Install)
+  ansible.builtin.import_playbook: ado-deploy-and-configure-bootstrap.yml
+  when: "'install' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Install RHBK Standalone (RHEL)
+  ansible.builtin.import_playbook: ado-install-rhbk-standalone-bootstrap.yml
+  when: "'standalone' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Configure realm
+  ansible.builtin.import_playbook: ado-manage-realm-bootstrap.yml
+  when: "'realm' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Configure LDAP federation
+  ansible.builtin.import_playbook: ado-realm-bootstrap.yml
+  when: "'federation' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Configure identity provider
+  ansible.builtin.import_playbook: ado-manage-entraid-idp.yml
+  when: "'idp' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Configure client scopes
+  ansible.builtin.import_playbook: ado-manage-client-scope-bootstrap.yml
+  when: "'client_scopes' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+- name: Configure group mapper / client mappers
+  ansible.builtin.import_playbook: ado-setup-mapper-bootstrap.yml
+  when: >-
+    ('group_mapper' in (rhbk_selected_options | default([]) | map('string') | list))
+    or ('client_mappers' in (rhbk_selected_options | default([]) | map('string') | list))
+
+- name: Configure client
+  ansible.builtin.import_playbook: ado-manage-client-bootstrap.yml
+  when: "'client' in (rhbk_selected_options | default([]) | map('string') | list)"
+
+# Optional monitoring — requires explicit keycloak_login_events_exporter_enabled
+# from this run's preflight (overlay defaults false; never stale lab defaults).
+- name: Deploy Keycloak login events exporter
+  ansible.builtin.import_playbook: ado-rhbk-login-events-exporter-bootstrap.yml
+  when: keycloak_login_events_exporter_enabled | default(false) | bool

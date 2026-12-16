@@ -1,7 +1,9 @@
 ---
 controller_templates:
   - name: ADO | RHBK 389ds Federation
-    description: Bootstrap - Configure RHBK 389ds federation
+    description: >-
+      Bootstrap - Configure RHBK LDAP federation only (does not create a realm
+      unless rhbk_federation_playbook_include_realm is set for legacy callers).
     organization: '{{ bootstrap_controller_organization }}'
     playbook: playbooks/rhbk/ado-realm-bootstrap.yml
     inventory: '{{ bootstrap_controller_inventory_name }}'

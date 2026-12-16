@@ -45,7 +45,9 @@ def test_playbook_components_gate_rhbk_install_like_grafana() -> None:
     rhbk_install = text[text.find("            ['rhbk']"):]
     rhbk_install = rhbk_install[: rhbk_install.find("            ['rhbk_standalone']")]
     assert "'install' in (" in rhbk_install
-    assert "| length" in rhbk_install
+    assert "Missing rhbk options key → legacy Install" in rhbk_install
+    assert "Explicit [] → never Install" in rhbk_install
+    assert "'rhbk' not in (" in rhbk_install
     exporter = text[text.find("            ['rhbk_login_events_exporter']"):]
     exporter = exporter[: exporter.find("            ['quay_oidc']")]
     assert "login_events_exporter_enabled | default(false) | bool" in exporter

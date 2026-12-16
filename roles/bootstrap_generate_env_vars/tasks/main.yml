@@ -359,6 +359,13 @@
             )
             +
             (
+              # Without AAP parent; Contoller uses RHBK Workflow instead of this file.
+              ['rhbk_orchestrate']
+              if bootstrap_generate_env_vars_preflight_rhbk_selected
+              else []
+            )
+            +
+            (
               ['rhbk_realm']
               if (
                 bootstrap_generate_env_vars_preflight_rhbk_selected
@@ -1293,11 +1300,13 @@
                 | list
               )
               and (
+                # Missing rhbk options key → legacy Install. Explicit [] → never Install.
                 (
-                  bootstrap_generate_env_vars_preflight.component_options.rhbk
-                  | default([])
-                  | length
-                ) == 0
+                  'rhbk' not in (
+                    bootstrap_generate_env_vars_preflight.component_options
+                    | default({})
+                  )
+                )
                 or 'install' in (
                   bootstrap_generate_env_vars_preflight.component_options.rhbk
                   | default([])

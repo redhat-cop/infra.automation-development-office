@@ -1,8 +1,19 @@
 ---
 # yamllint disable rule:line-length
-# RHBK OpenShift deploy / uninstall.
-# Present: namespace → OG → Subscription → wait operator → Keycloak CR → pods/routes → realm/fed/mapper.
+# RHBK OpenShift *installation* only.
+# Present: namespace → OG → Subscription → wait operator → Keycloak CR → pods/routes → optional login-events exporter.
 # Absent: Keycloak CR → Subscription → OG → namespace (do NOT wait for CSV).
+#
+# Day-2 configuration is NOT authorized by Install. Use dedicated playbooks:
+#   Realm          → ado-manage-realm-bootstrap.yml
+#   Federation     → ado-realm-bootstrap.yml (federation only; see that file)
+#   Group Mapper   → ado-setup-mapper-bootstrap.yml
+#   Client         → ado-manage-client-bootstrap.yml
+#   IDP            → ado-manage-entraid-idp.yml
+#   Client Scopes  → ado-manage-client-scope-bootstrap.yml
+#
+# Compatibility: non-Preflight callers that previously relied on this playbook to
+# create a realm must select/run the Realm playbook (or JT) explicitly.
 - name: ADO | Deploy and Configure RHBK
   hosts: localhost
   gather_facts: false
@@ -57,7 +68,7 @@
             | regex_replace('^https?://', '')
             | regex_replace('/.*$', '')
           }}
-        # LDAP federation / IdP / mapper roles expect rhbk_host (same value as hostname/URL).
+        # Day-2 roles (when run separately) expect rhbk_host.
         rhbk_host: >-
           {{
             (
@@ -97,7 +108,7 @@
           {{ ocp_rhbk_issuer_name | default('idm-acme') }}
 
   tasks:
-    # ----- present: install -----
+    # ----- present: install only (no realm / federation / mapper / client / IdP) -----
     # Credential resolution must happen before namespace / OperatorGroup /
     # Subscription mutations. Resolve into facts only (no Secret write yet).
     # Pin the effective password so install_rhbk cannot silently regenerate a
@@ -160,37 +171,9 @@
         name: infra.automation_development_office.ocp_routes
       when: (state | default('present')) == 'present'
 
-    - name: ADO | Configure RHBK realm
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.rhbk_realm
-      when: (state | default('present')) == 'present'
-
-    - name: ADO | Resolve Keycloak URL for login-events exporter
-      ansible.builtin.set_fact:
-        rhbk_url: >-
-          {{
-            rhbk_url
-            | default('https://' ~ (rhbk_hostname | default(ocp_rhbk_hostname | default(''))), true)
-            | regex_replace('/$', '')
-          }}
-      when: (state | default('present')) == 'present'
-
-    - name: ADO | Deploy Keycloak login events exporter
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.keycloak_login_events_exporter
-      when:
-        - (state | default('present')) == 'present'
-        - keycloak_login_events_exporter_enabled | default(false) | bool
-
-    - name: ADO | Configure RHBK LDAP federation
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.rhbk_manage_federation
-      when: (state | default('present')) == 'present'
-
-    - name: ADO | Configure RHBK LDAP mappers
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.rhbk_setup_mapper
-      when: (state | default('present')) == 'present'
+    # Login-events exporter is Day-2 / optional — not part of Install.
+    # Contoller: ADO | RHBK login events exporter JT when explicitly enabled.
+    # Without AAP: ado-rhbk-orchestrate-bootstrap.yml imports it when the flag is true.
 
     # ----- absent: CR → subscription → OG → namespace (never wait for CSV) -----
     - name: ADO | Delete RHBK Keycloak CR / operator resources

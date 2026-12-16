@@ -2821,8 +2821,32 @@ def merge_component(component, cfg):
 
         if component == "rhbk":
             vars_data.setdefault("components_env", {}).setdefault("rhbk", {})
-            rhbk_options = (preflight.get("component_options") or {}).get("rhbk", [])
-            rhbk_opts_lower = [str(x).strip().lower() for x in (rhbk_options or [])]
+            # Authoritative selection list for orchestrator / JT gates:
+            # - explicit nonempty → those options
+            # - explicit [] → no operations (never invent install)
+            # - missing rhbk key (legacy) → ["install"]
+            _opts_root = preflight.get("component_options")
+            if not isinstance(_opts_root, dict) or "rhbk" not in _opts_root:
+                rhbk_options = None  # legacy missing
+                rhbk_opts_lower = []
+                _rhbk_selected_options = ["install"]
+            else:
+                rhbk_options = _opts_root.get("rhbk")
+                if not isinstance(rhbk_options, list):
+                    rhbk_opts_lower = []
+                    _rhbk_selected_options = ["install"]
+                else:
+                    rhbk_opts_lower = [
+                        str(x).strip().lower()
+                        for x in rhbk_options
+                        if str(x).strip()
+                    ]
+                    _rhbk_selected_options = list(dict.fromkeys(rhbk_opts_lower))
+            vars_data["rhbk_selected_options"] = _rhbk_selected_options
+            vars_data["components_env"]["rhbk"]["rhbk_selected_options"] = (
+                _rhbk_selected_options
+            )
+            vars_data_changed = True
             # UI always ships standalone_* form defaults — only honor them when
             # the standalone option is explicitly selected (same as Grafana/GitLab).
             rhbk_standalone_selected = "standalone" in rhbk_opts_lower
@@ -2934,18 +2958,19 @@ def merge_component(component, cfg):
             vars_data["install_rhbk_metrics_enabled"] = True
             vars_data["rhbk_metrics_enabled"] = True
             # Admin event-store exporter (username labels). Default off.
+            # Explicit true in this run's preflight only — never leave a stale
+            # vars_rhbk.yml true when the checkbox is absent/false.
             _login_exporter = as_bool(
                 first_present(
                     public_values.get("login_events_exporter_enabled"),
                     public_values.get("keycloak_login_events_exporter_enabled"),
-                    False,
                 ),
                 False,
             )
-            vars_data["keycloak_login_events_exporter_enabled"] = _login_exporter
+            vars_data["keycloak_login_events_exporter_enabled"] = bool(_login_exporter)
             vars_data["components_env"]["rhbk"][
                 "keycloak_login_events_exporter_enabled"
-            ] = _login_exporter
+            ] = bool(_login_exporter)
             vars_data["keycloak_login_events_realms"] = _realm
             vars_data["components_env"]["rhbk"][
                 "keycloak_login_events_realms"
@@ -3462,16 +3487,13 @@ def merge_component(component, cfg):
                 vars_data["client_scope_name"] = "groups"
                 vars_data["rhbk_client_scope_name"] = "groups"
             # Build Keycloak ldap_config for rhbk_manage_federation.
-            # Empty form strings must never wipe connectionUrl / bindDn (that left
-            # Keycloak with blank Connection URL / Bind DN while bindCredential stayed set).
-            rhbk_opts = (preflight.get("component_options") or {}).get("rhbk") or []
-            federation_selected = (
-                "federation" in [str(x) for x in rhbk_opts]
-                or bool(str(public_values.get("federation_ldap_url") or "").strip())
-                or bool(str(public_values.get("federation_bind_dn") or "").strip())
-                or bool(str(public_values.get("federation_users_dn") or "").strip())
-                or bool(str(secret_values.get("federation_bind_password") or "").strip())
-            )
+            # Authorization is explicit Step 4 Federation only — never infer from
+            # populated federation_* fields, vault seeds, or collection defaults.
+            # Empty form strings must never wipe connectionUrl / bindDn when
+            # Federation *is* selected (that left Keycloak with blank Connection
+            # URL / Bind DN while bindCredential stayed set).
+            rhbk_opts = [str(x) for x in ((preflight.get("component_options") or {}).get("rhbk") or [])]
+            federation_selected = "federation" in rhbk_opts
             if federation_selected:
                 existing_ldap = vault_data.get("ldap_config")
                 if not isinstance(existing_ldap, dict):

@@ -774,6 +774,14 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     category: platform
     app: rhbk
 
+  # Without AAP orchestration parent (import_playbook children). Not a Contoller JT —
+  # Contoller uses ADO | RHBK Workflow of individual job templates instead.
+  - src: rhbk/ado-rhbk-orchestrate-bootstrap.yml
+    dest: playbooks/rhbk/ado-rhbk-orchestrate-bootstrap.yml
+    target_platform: openshift
+    category: platform
+    app: rhbk_orchestrate
+
   - src: rhbk/ado-install-rhbk-standalone-bootstrap.yml
     dest: playbooks/rhbk/ado-install-rhbk-standalone-bootstrap.yml
     target_platform: linux

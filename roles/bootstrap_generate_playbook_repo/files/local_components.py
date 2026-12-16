@@ -143,6 +143,12 @@ def is_day2_helper(path, title=''):
     return 'enable-realm' in blob
 
 
+def is_rhbk_orchestrate(path, title=''):
+    """Without AAP parent playbook (Contoller uses RHBK Workflow instead)."""
+    blob = f'{path} {title}'.lower()
+    return 'ado-rhbk-orchestrate' in blob
+
+
 def build(repo, catalogue, controller, environment):
     edges, _names = build_edges(controller)
     templates = {}
@@ -188,6 +194,19 @@ def build(repo, catalogue, controller, environment):
             and not unsupported
             and not is_day2_helper(path, title)
         )
+        reason = ''
+        if is_day2_helper(path, title):
+            reason = (
+                'Day-2 helper (realm already created/enabled by Deploy RHBK Realm). '
+                'Select only when fixing a disabled realm.'
+            )
+        elif is_rhbk_orchestrate(path, title):
+            title = template.get('name') or 'ADO | RHBK Orchestrate (Without AAP)'
+            reason = (
+                'Without AAP orchestration parent — imports selected RHBK child '
+                'playbooks (same children Contoller JTs run). Contoller uses '
+                'ADO | RHBK Workflow instead of this file.'
+            )
         steps.append({
             'id': path,
             'playbook': path,
@@ -197,14 +216,9 @@ def build(repo, catalogue, controller, environment):
             'fields': fields,
             'extra_vars': extra,
             'available': not unsupported,
-            'reason': (
-                'Day-2 helper (realm already created/enabled by Deploy RHBK / '
-                'Deploy RHBK Realm). Select only when fixing a disabled realm.'
-                if is_day2_helper(path, title) else ''
-            ),
+            'reason': reason,
             'depends_on': sorted(edges.get(path, set())),
         })
-
     # Topological order from workflow edges; catalog order breaks ties.
     remaining = list(steps)
     ordered = []

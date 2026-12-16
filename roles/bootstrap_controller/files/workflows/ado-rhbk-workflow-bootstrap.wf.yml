@@ -2,10 +2,10 @@
 controller_workflow_job_templates:
   - name: ADO | RHBK Workflow
     description: >-
-      Keycloak/RHBK — deploy operator, realm, optional federation/IdP,
-      mappers, clients, then the login-events exporter. Only nodes whose
-      job templates were generated from preflight selections are kept at
-      bootstrap time.
+      Keycloak/RHBK — Install (operator/Postgres/Keycloak/TLS) is separate from
+      Day-2 realm, federation, IdP, mappers, and clients. Only nodes whose job
+      templates were generated from explicit preflight selections are kept;
+      Install never implies realm or federation.
     organization: "{{ bootstrap_controller_organization }}"
     inventory: "{{ bootstrap_controller_inventory_name }}"
     state: present

@@ -1,5 +1,19 @@
 ---
-- name: ADO | Configure RHBK realm
+# yamllint disable rule:line-length
+# RHBK LDAP federation (Day 2).
+#
+# This playbook configures LDAP federation only. It does NOT create or update
+# a realm unless the explicit compatibility flag is set.
+#
+# Preflight: Federation option → this playbook. Realm option →
+# ado-manage-realm-bootstrap.yml. Selecting Federation never authorizes realm
+# creation.
+#
+# Compatibility contract (non-Preflight / legacy callers):
+#   rhbk_federation_playbook_include_realm | default(false)
+# When true, also runs rhbk_realm before federation (historical combined
+# behavior). Preflight-generated execution never sets this flag.
+- name: ADO | Configure RHBK LDAP federation
   hosts: localhost
   gather_facts: false
   vars:
@@ -13,6 +27,12 @@
   pre_tasks:
     - name: ADO | RHBK API pre_tasks
       ansible.builtin.import_tasks: ado-rhbk-api-pre_tasks.yml
-  roles:
-    - role: infra.automation_development_office.rhbk_realm
-    - role: infra.automation_development_office.rhbk_manage_federation
+  tasks:
+    - name: ADO | Configure RHBK realm (legacy compatibility only)
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.rhbk_realm
+      when: rhbk_federation_playbook_include_realm | default(false) | bool
+
+    - name: ADO | Configure RHBK LDAP federation
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.rhbk_manage_federation

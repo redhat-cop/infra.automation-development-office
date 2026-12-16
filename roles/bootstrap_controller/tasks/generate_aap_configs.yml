@@ -1507,9 +1507,35 @@
                     if edges:
                         parent["success_nodes"] = edges
 
+            # When Realm is not selected, hang Day-2 nodes off Deploy (or leave
+            # them as start nodes when Install is also absent). Never invent a
+            # Realm node just to satisfy Federation/Mapper dependencies.
+            realm_id = "Deploy RHBK Realm"
+            deploy_rhbk_id = "Deploy RHBK"
+            realm_children = [
+                "RHBK 389ds Federation",
+                "RHBK EntraID",
+                "RHBK Client Scopes",
+                "RHBK LDAP Group Mapper",
+                "Deploy RHBK Client",
+                "RHBK login events exporter",
+            ]
+            if realm_id not in kept_ids and deploy_rhbk_id in kept_ids:
+                deploy_node = kept_by_id.get(deploy_rhbk_id)
+                if deploy_node is not None:
+                    edges = [
+                        child for child in realm_children
+                        if child in kept_ids
+                    ]
+                    if edges:
+                        deploy_node["success_nodes"] = edges
+                    else:
+                        deploy_node.pop("success_nodes", None)
+
             mapper_id = "RHBK LDAP Group Mapper"
             if mapper_id not in kept_ids and client_id in kept_ids:
                 for parent_id in (
+                    "Deploy RHBK",
                     "Deploy RHBK Realm",
                     "RHBK 389ds Federation",
                     "RHBK EntraID",
