@@ -1,0 +1,7 @@
+bugfixes:
+  - >-
+    bootstrap_generate_playbook_repo local_components - Recognize
+    ``ansible.builtin.import_playbook`` when building
+    ``component-run-plan.json`` so Without AAP RHBK orchestration parents
+    are offered for execution (short-form ``import_playbook`` and ``hosts``
+    plays unchanged; task-file fragments still excluded).

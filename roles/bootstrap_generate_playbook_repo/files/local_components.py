@@ -149,6 +149,23 @@ def is_rhbk_orchestrate(path, title=''):
     return 'ado-rhbk-orchestrate' in blob
 
 
+def _is_runnable_play(play):
+    """True when a YAML document is an executable play (not a task-file fragment).
+
+    Ansible accepts both short-form ``import_playbook`` and the FQCN
+    ``ansible.builtin.import_playbook``. Supporting task files (no hosts /
+    import) must stay excluded from the local execution plan.
+    """
+    return isinstance(play, dict) and any(
+        key in play
+        for key in (
+            'hosts',
+            'import_playbook',
+            'ansible.builtin.import_playbook',
+        )
+    )
+
+
 def build(repo, catalogue, controller, environment):
     edges, _names = build_edges(controller)
     templates = {}
@@ -167,8 +184,7 @@ def build(repo, catalogue, controller, environment):
         plays = load(source)
         # Supporting task files are generated too, but must never be executed.
         if not isinstance(plays, list) or not all(
-            isinstance(p, dict) and ('hosts' in p or 'import_playbook' in p)
-            for p in plays
+            _is_runnable_play(p) for p in plays
         ):
             continue
         template = templates.get(path, {})

@@ -6,13 +6,22 @@ Regression coverage that used to live only in the removed
 from __future__ import annotations
 
 import importlib.util
+import textwrap
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 _MODULE_PATH = (
     ROOT
     / "roles/bootstrap_generate_playbook_repo/files/local_components.py"
 )
+_REAL_ORCH = (
+    ROOT
+    / "roles/bootstrap_generate_playbook_repo/files/playbooks/rhbk"
+    / "ado-rhbk-orchestrate-bootstrap.yml"
+)
+_CONTROLLER = ROOT / "roles/bootstrap_controller"
 _SPEC = importlib.util.spec_from_file_location("local_components", _MODULE_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 local_components = importlib.util.module_from_spec(_SPEC)
@@ -141,3 +150,124 @@ def test_order_selected_respects_hard_edges_and_selection_ties() -> None:
     ids = [step["id"] for step in ordered]
     assert ids.index("playbooks/a.yml") < ids.index("playbooks/b.yml")
     assert ids[0] == "playbooks/c.yml"
+
+
+def test_is_runnable_play_hosts_short_form_and_fqcn() -> None:
+    assert local_components._is_runnable_play({"hosts": "localhost", "tasks": []})
+    assert local_components._is_runnable_play(
+        {"import_playbook": "child.yml"}
+    )
+    assert local_components._is_runnable_play(
+        {"ansible.builtin.import_playbook": "child.yml"}
+    )
+    assert local_components._is_runnable_play(
+        {
+            "name": "mixed",
+            "hosts": "all",
+            "import_playbook": "ignored-when-hosts-present.yml",
+        }
+    )
+
+
+def test_is_runnable_play_rejects_task_fragments_and_junk() -> None:
+    assert not local_components._is_runnable_play(
+        {"name": "Resolve vars", "ansible.builtin.include_role": {"name": "x"}}
+    )
+    assert not local_components._is_runnable_play([])
+    assert not local_components._is_runnable_play("hosts")
+    assert not local_components._is_runnable_play(None)
+    assert not local_components._is_runnable_play(
+        {"ansible.builtin.import_tasks": "tasks.yml"}
+    )
+
+
+def test_build_includes_fqcn_import_and_excludes_task_file(tmp_path: Path) -> None:
+    """Shared discovery: FQCN parent + hosts children; task files stay out."""
+    repo = tmp_path / "repo"
+    (repo / "playbooks" / "rhbk").mkdir(parents=True)
+    orch_dest = "playbooks/rhbk/ado-rhbk-orchestrate-bootstrap.yml"
+    (repo / orch_dest).write_text(_REAL_ORCH.read_text(encoding="utf-8"), encoding="utf-8")
+    child_hosts = "playbooks/rhbk/ado-deploy-and-configure-bootstrap.yml"
+    (repo / child_hosts).write_text(
+        textwrap.dedent(
+            """\
+            ---
+            - name: Deploy
+              hosts: localhost
+              gather_facts: false
+              tasks:
+                - ansible.builtin.debug:
+                    msg: ok
+            """
+        ),
+        encoding="utf-8",
+    )
+    short_import = "playbooks/rhbk/short-import.yml"
+    (repo / short_import).write_text(
+        textwrap.dedent(
+            """\
+            ---
+            - name: Short import
+              import_playbook: ado-deploy-and-configure-bootstrap.yml
+            """
+        ),
+        encoding="utf-8",
+    )
+    task_file = "playbooks/rhbk/ado-rhbk-api-pre_tasks.yml"
+    (repo / task_file).write_text(
+        textwrap.dedent(
+            """\
+            ---
+            - name: Not a play
+              ansible.builtin.debug:
+                msg: fragment
+            """
+        ),
+        encoding="utf-8",
+    )
+    malformed = "playbooks/rhbk/broken.yml"
+    (repo / malformed).write_text("not: [valid: yaml: {{\n", encoding="utf-8")
+
+    catalogue = [
+        {"dest": orch_dest, "app": "rhbk_orchestrate"},
+        {"dest": child_hosts, "app": "rhbk"},
+        {"dest": short_import, "app": "rhbk"},
+        {"dest": task_file, "app": "rhbk"},
+    ]
+    # Malformed path is omitted from catalogue — load() would raise; discovery
+    # must not be handed unreadable files by generate. Empty / non-list YAML:
+    empty_doc = "playbooks/rhbk/empty.yml"
+    (repo / empty_doc).write_text("{}\n", encoding="utf-8")
+    catalogue.append({"dest": empty_doc, "app": "rhbk"})
+
+    plan = local_components.build(repo, catalogue, _CONTROLLER, "dev")
+    playbooks = [step["playbook"] for step in plan["steps"]]
+    assert playbooks.count(orch_dest) == 1
+    assert child_hosts in playbooks
+    assert short_import in playbooks
+    assert task_file not in playbooks
+    assert empty_doc not in playbooks
+    # Real parent uses FQCN keys only — confirm seed still does.
+    orch_docs = yaml.safe_load((repo / orch_dest).read_text(encoding="utf-8"))
+    assert all(
+        "ansible.builtin.import_playbook" in doc for doc in orch_docs
+    )
+    assert all("import_playbook" not in doc for doc in orch_docs)
+
+
+def test_build_malformed_yaml_raises_safely(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "playbooks").mkdir(parents=True)
+    bad = "playbooks/bad.yml"
+    (repo / bad).write_text(":\n  - {{\n", encoding="utf-8")
+    raised = False
+    try:
+        local_components.build(
+            repo,
+            [{"dest": bad, "app": "x"}],
+            _CONTROLLER,
+            "dev",
+        )
+    except Exception:  # noqa: BLE001 — yaml lib raises variously
+        raised = True
+    assert raised, "malformed YAML must not silently become a plan step"

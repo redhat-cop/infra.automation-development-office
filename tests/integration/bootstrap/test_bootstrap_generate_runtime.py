@@ -429,6 +429,38 @@ def test_bootstrap_generate_matrix(collections_path: Path, tmp_path: Path, name:
             assert "federation" not in selected
             assert "group_mapper" not in selected
             assert orch.read_text(encoding="utf-8").count("import_playbook") >= 2
+            # Execution plan must include the FQCN parent exactly once (discovery).
+            plan_path = repo / "component-run-plan.json"
+            assert plan_path.is_file(), f"{name}: component-run-plan.json missing"
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            orch_steps = [
+                step
+                for step in plan.get("steps") or []
+                if "ado-rhbk-orchestrate-bootstrap.yml"
+                in str(step.get("playbook") or step.get("id") or "")
+            ]
+            assert len(orch_steps) == 1, (
+                f"{name}: expected parent once in plan, got {len(orch_steps)} "
+                f"from {[s.get('playbook') for s in plan.get('steps') or []]}"
+            )
+            playbooks = [
+                str(step.get("playbook") or "")
+                for step in plan.get("steps") or []
+            ]
+            assert any(
+                p.endswith("ado-deploy-and-configure-bootstrap.yml") for p in playbooks
+            ), f"{name}: Deploy child missing from plan"
+            assert any(
+                p.endswith("ado-manage-realm-bootstrap.yml") for p in playbooks
+            ), f"{name}: Realm child missing from plan"
+            # Supporting task file must never be an executable plan step.
+            assert not any(
+                "ado-rhbk-api-pre_tasks.yml" in p for p in playbooks
+            ), f"{name}: task fragment leaked into execution plan"
+            # Generated local_components.py must recognize FQCN imports.
+            runner = (repo / "local_components.py").read_text(encoding="utf-8")
+            assert "ansible.builtin.import_playbook" in runner
+            assert "_is_runnable_play" in runner
 
         if name == "rhbk_install_realm_using_aap":
             jt_dir = repo / "configs" / "job_templates"
@@ -437,6 +469,20 @@ def test_bootstrap_generate_matrix(collections_path: Path, tmp_path: Path, name:
             wf_dir = repo / "configs" / "workflows"
             assert wf_dir.is_dir(), f"{name}: workflows missing"
             assert list(wf_dir.glob("*rhbk*")), f"{name}: expected RHBK workflow artifact"
+            # Parent still exists on disk for CLI / Without AAP parity, and may
+            # appear in the plan — Contoller dispatch must not use it (UI gate).
+            plan_path = repo / "component-run-plan.json"
+            if plan_path.is_file():
+                plan = json.loads(plan_path.read_text(encoding="utf-8"))
+                orch_steps = [
+                    step
+                    for step in plan.get("steps") or []
+                    if "ado-rhbk-orchestrate-bootstrap.yml"
+                    in str(step.get("playbook") or "")
+                ]
+                assert len(orch_steps) <= 1, (
+                    f"{name}: parent must not be duplicated in plan"
+                )
 
 
 def test_existing_repo_regeneration(collections_path: Path, tmp_path: Path) -> None:
