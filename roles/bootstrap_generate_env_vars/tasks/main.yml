@@ -85,6 +85,10 @@
 # yamllint enable rule:line-length
 
 # yamllint disable rule:line-length
+# RHBK: when rhbk is selected, also emit rhbk_orchestrate (Without AAP parent
+# playbook seed). Contoller uses ADO | RHBK Workflow instead of that file.
+# Never put raw ``#`` comments inside the Jinja expression below — they are
+# not YAML comments inside ``>-`` and Ansible fails with unexpected char '#'.
 - name: Prefer component app selections over stale selected_component_apps
   ansible.builtin.set_fact:
     bootstrap_generate_env_vars_components: >-
@@ -359,7 +363,6 @@
             )
             +
             (
-              # Without AAP parent; Contoller uses RHBK Workflow instead of this file.
               ['rhbk_orchestrate']
               if bootstrap_generate_env_vars_preflight_rhbk_selected
               else []
@@ -995,6 +998,9 @@
 
 # Expand satellite/idm/acs/aws/rhel_system_roles options into keys for playbook/JT
 # selection only. Keep bootstrap_generate_env_vars_components for vars_*.yml.
+# RHBK Install gate (inside expression below): missing component_options.rhbk
+# → legacy Install; explicit [] → never Install; nonempty → require 'install'.
+# Do not insert raw ``#`` lines inside the Jinja ``>-`` block.
 - name: Build playbook/JT app selectors from Satellite, IdM, ACS, AWS, and system roles
   ansible.builtin.set_fact:
     bootstrap_generate_env_vars_playbook_components: >-
@@ -1300,7 +1306,6 @@
                 | list
               )
               and (
-                # Missing rhbk options key → legacy Install. Explicit [] → never Install.
                 (
                   'rhbk' not in (
                     bootstrap_generate_env_vars_preflight.component_options
