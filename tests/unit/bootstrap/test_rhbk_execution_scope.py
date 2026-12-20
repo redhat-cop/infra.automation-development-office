@@ -150,15 +150,13 @@ def test_orchestrator_install_plus_realm_imports_only_those_children(tmp_path: P
         "rhbk_manage_federation",
         "rhbk_setup_mapper",
         "rhbk_client",
+        "rhbk_client_scope",
+        "rhbk_manage_idp",
     ):
         _write_stub_role(roles_dir, name, log_file)
 
     playbooks_dir = tmp_path / "playbooks" / "rhbk"
     playbooks_dir.mkdir(parents=True)
-    (playbooks_dir / "ado-rhbk-api-pre_tasks.yml").write_text(
-        "---\n- name: stub\n  ansible.builtin.debug:\n    msg: ok\n",
-        encoding="utf-8",
-    )
 
     def _strip_vars(text: str) -> str:
         return _rewrite_fqcn(text).replace(
@@ -170,32 +168,15 @@ def test_orchestrator_install_plus_realm_imports_only_those_children(tmp_path: P
             "vars_files: []\n",
         )
 
-    (playbooks_dir / "ado-deploy-and-configure-bootstrap.yml").write_text(
-        _strip_vars(DEPLOY.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    (playbooks_dir / "ado-manage-realm-bootstrap.yml").write_text(
-        _strip_vars(REALM.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    # Stub remaining children so import_playbook when:false still parses.
-    for name, src in (
-        ("ado-install-rhbk-standalone-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-realm-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-manage-entraid-idp.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-manage-client-scope-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-setup-mapper-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-manage-client-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-        ("ado-rhbk-login-events-exporter-bootstrap.yml", "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n"),
-    ):
-        (playbooks_dir / name).write_text(src, encoding="utf-8")
-    (playbooks_dir / "ado-rhbk-orchestrate-bootstrap.yml").write_text(
-        ORCHESTRATE.read_text(encoding="utf-8"), encoding="utf-8"
-    )
+    # Real seed children (vars stripped). Never stub away missing imports —
+    # that concealed the generation defect where unselected children were absent.
+    for src in PLAYBOOKS.glob("*.yml"):
+        (playbooks_dir / src.name).write_text(
+            _strip_vars(src.read_text(encoding="utf-8")),
+            encoding="utf-8",
+        )
 
-    cfg = tmp_path / "ansible.cfg"
-    cfg.write_text(
-        f"[defaults]\nroles_path = {roles_dir}\nhost_key_checking = False\ninterpreter_python = auto_silent\n",
-        encoding="utf-8",
-    )
+    cfg = _write_ansible_cfg(tmp_path, roles_dir)
     env = {
         **os.environ,
         "ANSIBLE_CONFIG": str(cfg),
@@ -261,6 +242,11 @@ def test_orchestrator_child_failure_stops_later_imports(tmp_path: Path) -> None:
         "ocp_routes",
         "keycloak_login_events_exporter",
         "rhbk_realm",
+        "rhbk_manage_federation",
+        "rhbk_setup_mapper",
+        "rhbk_client",
+        "rhbk_client_scope",
+        "rhbk_manage_idp",
     ):
         _write_stub_role(roles_dir, name, log_file)
 
@@ -285,10 +271,6 @@ def test_orchestrator_child_failure_stops_later_imports(tmp_path: Path) -> None:
 
     playbooks_dir = tmp_path / "playbooks" / "rhbk"
     playbooks_dir.mkdir(parents=True)
-    (playbooks_dir / "ado-rhbk-api-pre_tasks.yml").write_text(
-        "---\n- name: stub\n  ansible.builtin.debug:\n    msg: ok\n",
-        encoding="utf-8",
-    )
 
     def _strip_vars(text: str) -> str:
         return _rewrite_fqcn(text).replace(
@@ -300,34 +282,13 @@ def test_orchestrator_child_failure_stops_later_imports(tmp_path: Path) -> None:
             "vars_files: []\n",
         )
 
-    (playbooks_dir / "ado-deploy-and-configure-bootstrap.yml").write_text(
-        _strip_vars(DEPLOY.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    (playbooks_dir / "ado-manage-realm-bootstrap.yml").write_text(
-        _strip_vars(REALM.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    for name in (
-        "ado-install-rhbk-standalone-bootstrap.yml",
-        "ado-realm-bootstrap.yml",
-        "ado-manage-entraid-idp.yml",
-        "ado-manage-client-scope-bootstrap.yml",
-        "ado-setup-mapper-bootstrap.yml",
-        "ado-manage-client-bootstrap.yml",
-        "ado-rhbk-login-events-exporter-bootstrap.yml",
-    ):
-        (playbooks_dir / name).write_text(
-            "---\n- hosts: localhost\n  gather_facts: false\n  tasks: []\n",
+    for src in PLAYBOOKS.glob("*.yml"):
+        (playbooks_dir / src.name).write_text(
+            _strip_vars(src.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    (playbooks_dir / "ado-rhbk-orchestrate-bootstrap.yml").write_text(
-        ORCHESTRATE.read_text(encoding="utf-8"), encoding="utf-8"
-    )
 
-    cfg = tmp_path / "ansible.cfg"
-    cfg.write_text(
-        f"[defaults]\nroles_path = {roles_dir}\nhost_key_checking = False\ninterpreter_python = auto_silent\n",
-        encoding="utf-8",
-    )
+    cfg = _write_ansible_cfg(tmp_path, roles_dir)
     env = {
         **os.environ,
         "ANSIBLE_CONFIG": str(cfg),
@@ -409,6 +370,22 @@ def _rewrite_fqcn(playbook_text: str) -> str:
     )
 
 
+def _write_ansible_cfg(tmp_path: Path, roles_dir: Path) -> Path:
+    cfg = tmp_path / "ansible.cfg"
+    remote_tmp = tmp_path / "ansible-tmp"
+    remote_tmp.mkdir(exist_ok=True)
+    cfg.write_text(
+        "[defaults]\n"
+        f"roles_path = {roles_dir}\n"
+        "host_key_checking = False\n"
+        "interpreter_python = auto_silent\n"
+        f"remote_tmp = {remote_tmp}\n"
+        f"local_tmp = {remote_tmp}\n",
+        encoding="utf-8",
+    )
+    return cfg
+
+
 @pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible-playbook not installed")
 def test_instrumented_install_only_skips_day2(tmp_path: Path) -> None:
     log_file = tmp_path / "roles.log"
@@ -450,11 +427,7 @@ def test_instrumented_install_only_skips_day2(tmp_path: Path) -> None:
         deploy_text, encoding="utf-8"
     )
 
-    cfg = tmp_path / "ansible.cfg"
-    cfg.write_text(
-        f"[defaults]\nroles_path = {roles_dir}\nhost_key_checking = False\ninterpreter_python = auto_silent\n",
-        encoding="utf-8",
-    )
+    cfg = _write_ansible_cfg(tmp_path, roles_dir)
     env = {
         **os.environ,
         "ANSIBLE_CONFIG": str(cfg),
@@ -545,11 +518,7 @@ def test_instrumented_install_plus_realm_runs_exactly_two_ops(tmp_path: Path) ->
     )
     (playbooks_dir / "ado-manage-realm-bootstrap.yml").write_text(realm_text, encoding="utf-8")
 
-    cfg = tmp_path / "ansible.cfg"
-    cfg.write_text(
-        f"[defaults]\nroles_path = {roles_dir}\nhost_key_checking = False\ninterpreter_python = auto_silent\n",
-        encoding="utf-8",
-    )
+    cfg = _write_ansible_cfg(tmp_path, roles_dir)
     env = {
         **os.environ,
         "ANSIBLE_CONFIG": str(cfg),

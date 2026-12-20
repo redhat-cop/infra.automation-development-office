@@ -53,7 +53,7 @@ Automation Development Office
 | `bootstrap_generate_env_vars_hub_force_ado_collection_update` | Forces the ADO collection publish task to overwrite an existing Hub version when Hub allows it. Default `true`. |
 | `bootstrap_generate_env_vars_hub_update_collection_only` | Publishes or updates the ADO collection in AAP Hub without generating or applying normal component bootstrap content. Default `false`. |
 | `bootstrap_generate_env_vars_hub_ado_collection_path` | Local ADO collection path used by generated hub collection vars. Default `.`. |
-| `bootstrap_generate_env_vars_aap_ee_image` | Execution environment image used when creating or updating the default AAP execution environment. Default `registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest`. |
+| `bootstrap_generate_env_vars_aap_ee_image` | Execution environment image used when creating or updating the default AAP execution environment on legacy CLI runs without `preflight_json`. Default `registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest`. Preflight generate does not create or retarget the selected job-template EE. |
 | `bootstrap_generate_env_vars_aap_deployment_version` | AAP OpenShift operator/platform version. Supported values: `2.5`, `2.6`, `2.7`; default `2.7`. |
 | `bootstrap_generate_env_vars_aap_namespace` | Namespace for the AAP operator and platform. Default `aap`. |
 | `bootstrap_generate_env_vars_aap_instance_name` | AnsibleAutomationPlatform CR name. Default `aap`. |
@@ -636,6 +636,14 @@ credential entry to `enabled: false` and `attach_to_org: false` for local Hub
 only operation. Mirror the complete dependency closure into Hub first. Existing
 JSON exports retain their explicit settings; importing an older export can
 re-enable its public source. New Preflight defaults leave public Galaxy disabled.
+
+Preflight `aap.execution_environment` is written to
+`controller_bootstrap_execution_environment_name` as given. An empty Preflight
+value is not defaulted to `ee-supported-rhel9`. Hub image name
+(`aap.hub_ee_name`) and Hub-created Controller EE name
+(`aap.hub_ee_execution_environment_name`) stay independent of that selection.
+Legacy CLI runs without `preflight_json` still default an empty prompt to
+`ee-supported-rhel9` and may create that EE.
 
 Galaxy setup (`aap.galaxy_setup_enabled`) creates and attaches Controller Galaxy
 credentials from each enabled `aap.galaxy_credentials[]` entry that has a name

@@ -323,7 +323,7 @@
 {% if not bootstrap_generate_env_vars_aap_project.startswith(bootstrap_generate_env_vars_aap_org ~ '-') %}
 {% set bootstrap_generate_env_vars_aap_project = bootstrap_generate_env_vars_aap_org ~ '-' ~ bootstrap_generate_env_vars_aap_project %}
 {% endif %}
-{% set bootstrap_generate_env_vars_aap_ee = preflight_aap.execution_environment | default('ee-supported-rhel9', true) if bootstrap_generate_env_vars_preflight is defined else (bootstrap_generate_env_vars_prompt_aap_ee.user_input | default('ee-supported-rhel9', true)) %}
+{% set bootstrap_generate_env_vars_aap_ee = (preflight_aap.execution_environment | default('', true) | string | trim) if bootstrap_generate_env_vars_preflight is defined else (bootstrap_generate_env_vars_prompt_aap_ee.user_input | default('ee-supported-rhel9', true)) %}
 {% set bootstrap_generate_env_vars_aap_ee_image_default =
     'registry.redhat.io/ansible-automation-platform-'
     ~ (bootstrap_generate_env_vars_aap_version_number | default('27') | trim)
@@ -1106,11 +1106,17 @@ controller_bootstrap_controller_inventory_sources:
   []
 {% endif %}
 
+{% if bootstrap_generate_env_vars_preflight is defined %}
+{# Selecting an existing Controller EE for job templates must not create or retarget it.
+   Hub EE publication creates/updates hub_ee_execution_environment_name separately. #}
+controller_bootstrap_controller_execution_environments: []
+{% else %}
 controller_bootstrap_controller_execution_environments:
   - name: "{{ bootstrap_generate_env_vars_aap_ee }}"
     image: "{{ bootstrap_generate_env_vars_aap_ee_image }}"
     pull: missing
     organization: "{{ bootstrap_generate_env_vars_aap_org }}"
+{% endif %}
 
 controller_bootstrap_controller_labels:
   - name: "{{ bootstrap_generate_env_vars_aap_org }}"

@@ -407,6 +407,79 @@
         | list
       )
 
+# Ansible parses every static import_playbook / import_tasks target even when
+# when: is false. Selection-gated emit alone is therefore insufficient for
+# orchestration parents. Seed the recursive static import closure onto disk,
+# but mark dependency-only rows so they do not enter the execution plan.
+- name: Generate playbook repo | Stage selected playbooks for static-import expansion
+  ansible.builtin.copy:
+    content: "{{ bootstrap_generate_playbook_repo_selected_playbooks | to_nice_json }}"
+    dest: >-
+      {{
+        bootstrap_generate_playbook_repo_dest_resolved
+      }}/.ado-selected-playbooks.json
+    mode: "0644"
+  when: >-
+    bootstrap_generate_playbook_repo_selected_playbooks | length > 0
+
+- name: Generate playbook repo | Stage full playbook catalog for static-import expansion
+  ansible.builtin.copy:
+    content: "{{ bootstrap_generate_playbook_repo_generated_playbooks | to_nice_json }}"
+    dest: >-
+      {{
+        bootstrap_generate_playbook_repo_dest_resolved
+      }}/.ado-full-playbook-catalog.json
+    mode: "0644"
+  when: >-
+    bootstrap_generate_playbook_repo_selected_playbooks | length > 0
+
+- name: Generate playbook repo | Expand static import parse dependencies
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/resolve_static_playbook_imports.py"
+      - expand
+      - --selected
+      - >-
+        {{
+          bootstrap_generate_playbook_repo_dest_resolved
+        }}/.ado-selected-playbooks.json
+      - --catalog
+      - >-
+        {{
+          bootstrap_generate_playbook_repo_dest_resolved
+        }}/.ado-full-playbook-catalog.json
+      - --seeds-root
+      - "{{ role_path }}/files/playbooks"
+  register: bootstrap_generate_playbook_repo_import_expand
+  changed_when: false
+  when: >-
+    bootstrap_generate_playbook_repo_selected_playbooks | length > 0
+
+- name: Generate playbook repo | Apply expanded playbook selection with parse deps
+  ansible.builtin.set_fact:
+    bootstrap_generate_playbook_repo_selected_playbooks: >-
+      {{
+        bootstrap_generate_playbook_repo_import_expand.stdout | from_json
+      }}
+  when:
+    - bootstrap_generate_playbook_repo_import_expand is defined
+    - bootstrap_generate_playbook_repo_import_expand is not skipped
+    - >-
+      (
+        bootstrap_generate_playbook_repo_import_expand.rc | default(1)
+      ) == 0
+
+- name: Generate playbook repo | Remove static-import expansion staging files
+  ansible.builtin.file:
+    path: "{{ bootstrap_generate_playbook_repo_dest_resolved }}/{{ item }}"
+    state: absent
+  loop:
+    - .ado-selected-playbooks.json
+    - .ado-full-playbook-catalog.json
+  when: >-
+    bootstrap_generate_playbook_repo_selected_playbooks | length > 0
+
 - name: Generate playbook repo | Build selected playbook directories
   ansible.builtin.set_fact:
     bootstrap_generate_playbook_repo_selected_dirs: >-
@@ -497,9 +570,18 @@
       {{ bootstrap_generate_playbook_repo_force | default(false) | bool }}
   loop: "{{ bootstrap_generate_playbook_repo_selected_playbooks }}"
 
+# Execution plan catalogue excludes parse-only static import dependencies.
+# Those files exist on disk so Ansible can parse parents; they are not
+# authorized operations and must not appear as selectable plan steps.
 - name: Generate playbook repo | Write local execution catalog
   ansible.builtin.copy:
-    content: "{{ bootstrap_generate_playbook_repo_selected_playbooks | to_nice_json }}"
+    content: >-
+      {{
+        bootstrap_generate_playbook_repo_selected_playbooks
+        | rejectattr('parse_dependency', 'equalto', true)
+        | list
+        | to_nice_json
+      }}
     dest: "{{ bootstrap_generate_playbook_repo_dest_resolved }}/.component-catalog.json"
     mode: "0644"
 

@@ -92,8 +92,19 @@ roles/bootstrap_generate_playbook_repo/
 ### Local component execution
 
 Generation also writes `component-run-plan.json` and `local_components.py`.
-The plan includes only selected executable playbooks, excluding supporting task
-files. When `cert_manager` is selected, IdM ACME and AWSPCA playbooks are
+The plan includes only selection-authorized executable playbooks, excluding
+supporting task files and **parse-only** static import dependencies.
+
+Ansible loads every relative ``import_playbook`` / ``import_tasks`` /
+``include_tasks`` target at parse time even when the import has ``when: false``.
+When an orchestration parent (for example RHBK Without AAP
+``ado-rhbk-orchestrate-bootstrap.yml``) is emitted, generation resolves the
+recursive static import closure from the seed sources and copies every required
+target onto disk. Dependency-only copies are marked ``parse_dependency`` and
+are omitted from the execution catalog: disk presence is not authorization and
+does not expose extra unselected operations in the plan.
+
+When `cert_manager` is selected, IdM ACME and AWSPCA playbooks are
 included only for the matching cert-manager mode, and the default-ingress
 playbook only when `update_default_ingress` is enabled (same gates as
 Contoller). The ingress keep/drop gate reads

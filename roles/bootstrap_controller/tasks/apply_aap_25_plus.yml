@@ -819,6 +819,13 @@
   ansible.builtin.debug:
     msg: "Loaded controller_templates count={{ controller_templates | length }}"
 
+- name: AAP 2.5+ | Require generated job templates to use the selected execution environment
+  ansible.builtin.include_tasks: assert_managed_job_template_ee.yml
+  when:
+    - bootstrap_controller_apply_aap_configs | default(false) | bool
+    - controller_templates | default([]) | length > 0
+    - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)
+
 - name: AAP 2.5+ | Reset generated workflow list  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
     controller_workflow_job_templates: []
@@ -1651,6 +1658,14 @@
       Workflow templates were still updated. Fix the job template error and
       re-run bootstrap, or sync the project and re-launch failed jobs.
   when: bootstrap_controller_job_template_apply_failed | default(false) | bool
+
+- name: AAP 2.5+ | Verify managed job templates use the selected execution environment
+  ansible.builtin.include_tasks: verify_managed_job_template_ee.yml
+  when:
+    - bootstrap_controller_apply_aap_configs | default(false) | bool
+    - controller_templates | default([]) | length > 0
+    - not (bootstrap_controller_job_template_apply_failed | default(false) | bool)
+    - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)
 
 - name: AAP 2.5+ | Verify generated templates exist with organization prefix
   no_log: "{{ bootstrap_controller_aap_connectivity_no_log | default(true) }}"

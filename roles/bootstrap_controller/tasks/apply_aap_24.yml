@@ -47,10 +47,39 @@
     name: infra.controller_configuration.groups
   when: controller_groups | default([]) | length > 0
 
+- name: AAP 2.4 | Require generated JTs to use the selected EE
+  ansible.builtin.include_tasks: assert_managed_job_template_ee.yml
+  when:
+    - controller_templates | default([]) | length > 0
+    - >-
+      not (
+        bootstrap_controller_hub_update_collection_only
+        | default(false)
+        | bool
+      )
+
 - name: AAP 2.4 | Job templates
   ansible.builtin.include_role:
     name: infra.controller_configuration.job_templates
-  when: controller_templates | default([]) | length > 0
+  when:
+    - controller_templates | default([]) | length > 0
+    - >-
+      not (
+        bootstrap_controller_hub_update_collection_only
+        | default(false)
+        | bool
+      )
+
+- name: AAP 2.4 | Verify managed JTs use the selected EE
+  ansible.builtin.include_tasks: verify_managed_job_template_ee.yml
+  when:
+    - controller_templates | default([]) | length > 0
+    - >-
+      not (
+        bootstrap_controller_hub_update_collection_only
+        | default(false)
+        | bool
+      )
 
 - name: AAP 2.4 | Workflow job templates
   ansible.builtin.include_role:

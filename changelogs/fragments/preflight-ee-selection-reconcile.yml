@@ -1,0 +1,11 @@
+---
+bugfixes:
+  - >-
+    bootstrap_controller - Keep the Preflight-selected job template execution
+    environment independent of Hub EE publication, stamp managed job templates
+    even when overwrite is disabled, and fail apply when Controller templates
+    still use a different EE.
+  - >-
+    bootstrap_generate_env_vars - Do not default an empty Preflight execution
+    environment or create/retarget that EE during generate. Legacy CLI runs
+    without preflight JSON keep the previous default and create behavior.

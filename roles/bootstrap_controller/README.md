@@ -45,7 +45,7 @@ Automation Development Office
 | `bootstrap_controller_idm_inventory_name` | IDM server inventory used by IDM server, replica, DNS, topology, sudo, and server settings job templates. |
 | `bootstrap_controller_satellite_inventory_name` | Satellite server inventory used by Satellite install, configure, and OIDC job templates. Content-view uses the local bootstrap inventory. |
 | `bootstrap_controller_project_name` | Default project assigned to generated job templates. |
-| `bootstrap_controller_execution_environment_name` | Default execution environment assigned to generated job templates. |
+| `bootstrap_controller_execution_environment_name` | Execution environment assigned to generated job templates. Preflight `aap.execution_environment` is authoritative. A blank Preflight selection is not replaced with `ee-supported-rhel9`. |
 | `bootstrap_controller_controller_organizations` | Organization names to ensure. Existing orgs are left unchanged; AAP 2.5+ returns 400 if an org is PATCHed. |
 | `bootstrap_controller_controller_credentials` | Credential definitions to create or update. |
 | `bootstrap_controller_controller_projects` | Project definitions to create or update. |
@@ -81,6 +81,18 @@ Automation Development Office
 | `bootstrap_controller_hub_ee_force_push` | When `true`, always upload the Hub EE image even if an equivalent image is already present. Defaults to `false`. |
 | `bootstrap_controller_hub_ee_skopeo_retry_times` | skopeo `--retry-times` for Hub EE push. Defaults to `8`. |
 | `bootstrap_controller_hub_ee_push_retries` | Ansible retries around Hub EE skopeo push (502/gateway flakes). Defaults to `5`. |
+
+Selecting an existing Controller execution environment for job templates is
+independent of Hub EE publication. Preflight generate does not create or
+retarget the selected EE. Hub publication may create or update
+`hub_ee_execution_environment_name` when that option is enabled. Managed job
+template YAML is stamped with the selected EE even when general job-template
+overwrite is disabled; unrelated template fields stay in place. Apply fails
+when generated YAML or the Controller job template still references a
+different EE. Hub-only runs do not regenerate or apply component job
+templates. EE lookup prefers a global EE or an EE in the selected
+organization and rejects a same-name EE that belongs only to another
+organization.
 
 Hub EE Contoller objects (Container Registry credential and execution environment)
 and Galaxy credential attach use Contoller API Basic or Bearer URI calls so

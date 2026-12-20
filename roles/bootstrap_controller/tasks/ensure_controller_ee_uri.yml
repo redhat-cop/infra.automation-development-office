@@ -111,6 +111,7 @@
         bootstrap_controller_api_root
         ~ '/execution_environments/?name='
         ~ (bootstrap_controller_ee_name | urlencode)
+        ~ '&page_size=50'
       }}
     method: GET
     headers: "{{ bootstrap_controller_api_headers | default({}) }}"
@@ -123,16 +124,47 @@
   register: bootstrap_controller_ee_uri_lookup
   failed_when: false
 
+- name: Contoller EE URI | Collect execution environments available to this organization
+  ansible.builtin.set_fact:
+    bootstrap_controller_ee_uri_usable: >-
+      {%- set wanted = bootstrap_controller_ee_name | string | trim -%}
+      {%- set wanted_org = bootstrap_controller_ee_organization | default('') | string | trim -%}
+      {%- set ns = namespace(usable=[]) -%}
+      {%- for row in bootstrap_controller_ee_uri_lookup.json.results | default([]) -%}
+        {%- if (row.name | default('') | string) == wanted -%}
+          {%- set orgn = '' -%}
+          {%- if row.summary_fields is defined
+                and row.summary_fields.organization is defined
+                and row.summary_fields.organization.name is defined -%}
+            {%- set orgn = row.summary_fields.organization.name | string | trim -%}
+          {%- elif row.organization is string -%}
+            {%- set orgn = row.organization | string | trim -%}
+          {%- endif -%}
+          {%- if orgn == '' or wanted_org == '' or orgn == wanted_org -%}
+            {%- set ns.usable = ns.usable + [row] -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.usable }}
+  when: (bootstrap_controller_ee_uri_lookup.status | default(0) | int) == 200
+
+- name: Contoller EE URI | Fail when the execution environment name is ambiguous
+  ansible.builtin.fail:
+    msg: >-
+      Execution environment '{{ bootstrap_controller_ee_name }}' is ambiguous
+      for organization '{{ bootstrap_controller_ee_organization | default('') }}'.
+      Choose a unique EE name for this organization.
+  when:
+    - (bootstrap_controller_ee_uri_lookup.status | default(0) | int) == 200
+    - bootstrap_controller_ee_uri_usable | default([]) | length > 1
+
 - name: Contoller EE URI | Record existing EE
   ansible.builtin.set_fact:
     bootstrap_controller_ee_uri_existing: >-
       {{
         (
-          bootstrap_controller_ee_uri_lookup.json.results
+          bootstrap_controller_ee_uri_usable
           | default([])
-          | selectattr('name', 'defined')
-          | selectattr('name', 'equalto', bootstrap_controller_ee_name)
-          | list
           | first
           | default({}, true)
         )

@@ -84,6 +84,43 @@
         | bool
       }}
 
+- name: AAP configs | Require selected job template execution environment
+  ansible.builtin.assert:
+    that:
+      - >-
+        (
+          (
+            bootstrap_controller_execution_environment_name
+            | default('', true)
+            | string
+            | trim
+          )
+          or (
+            controller_bootstrap_execution_environment_name
+            | default('', true)
+            | string
+            | trim
+          )
+        )
+        | length > 0
+    fail_msg: >-
+      Execution Environment is empty. Set Platform Configuration →
+      AAP Resources → Execution Environment to an existing Controller
+      EE available to organization
+      '{{
+        bootstrap_controller_organization
+        | default(controller_bootstrap_organization | default(''), true)
+      }}'.
+      Bootstrap does not substitute ee-supported-rhel9 for a blank
+      selection.
+  when:
+    - >-
+      not (
+        bootstrap_controller_hub_update_collection_only
+        | default(false)
+        | bool
+      )
+
 - name: AAP configs | Expand patching component dependencies
   ansible.builtin.set_fact:
     bootstrap_controller_effective_components: >-
@@ -804,6 +841,18 @@
 
         dest_path = dest_dir / name
         if not force_overwrite and dest_path.exists():
+            # Keep operator edits on the existing managed JT, but always stamp
+            # the currently selected execution environment so stale YAML cannot
+            # silently apply a previous EE.
+            if execution_environment:
+                existing = yaml.safe_load(dest_path.read_text()) or {}
+                changed = False
+                for template in existing.get("controller_templates", []) or []:
+                    if template.get("execution_environment") != execution_environment:
+                        template["execution_environment"] = execution_environment
+                        changed = True
+                if changed:
+                    dest_path.write_text(yaml.safe_dump(existing, sort_keys=False))
             continue
 
         data = yaml.safe_load(text)
@@ -1720,14 +1769,17 @@
   when: bootstrap_controller_jt_wf_force | bool
 # yamllint enable rule:line-length
 
-# Controller configs are rendered from variables Ansible has already decrypted, so hostnames
-# and endpoints would land in Git as plaintext. Route them back into Vault as references.
-# This must stay the last step: every later git add sees the result.
-- name: AAP configs | Route internal topology in generated Controller configs into Vault
+# Controller configs are rendered from variables Ansible has already
+# decrypted, so hostnames and endpoints would land in Git as plaintext.
+# Route them back into Vault as references. This must stay the last step:
+# every later git add sees the result.
+- name: AAP configs | Route internal topology into Vault
   ansible.builtin.include_role:
     name: infra.automation_development_office.bootstrap_generate_env_vars
     tasks_from: topology_freeze_configs.yml
   vars:
-    bootstrap_generate_env_vars_topology_configs_dir: "{{ playbook_dir }}/configs"
-    bootstrap_generate_env_vars_topology_configs_env_dir: "{{ playbook_dir }}/group_vars/all/{{ env }}"
+    bootstrap_generate_env_vars_topology_configs_dir: >-
+      {{ playbook_dir }}/configs
+    bootstrap_generate_env_vars_topology_configs_env_dir: >-
+      {{ playbook_dir }}/group_vars/all/{{ env }}
   when: env is defined
