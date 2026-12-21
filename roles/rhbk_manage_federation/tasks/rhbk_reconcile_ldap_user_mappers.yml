@@ -1,0 +1,86 @@
+# yamllint disable rule:line-length
+# Restore missing Keycloak default LDAP user mappers in place.
+# Existing custom mappers, group mappers, and intentional overrides stay.
+
+- name: Build required Keycloak default LDAP user mappers
+  ansible.builtin.set_fact:
+    rhbk_manage_federation_required_user_mappers: >-
+      {{
+        rhbk_manage_federation_ldap_config
+        | infra.automation_development_office.rhbk_keycloak_default_ldap_user_mappers
+      }}
+    rhbk_manage_federation_desired_user_mappers: >-
+      {{
+        (
+          rhbk_manage_federation_ldap_config
+          | infra.automation_development_office.rhbk_keycloak_default_ldap_user_mappers
+        )
+        | infra.automation_development_office.rhbk_merge_ldap_user_mappers(
+            ldap_user_mappers | default([])
+          )
+      }}
+
+- name: List LDAP mappers on the federation provider
+  ansible.builtin.uri:
+    url: >-
+      {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/components?parent={{ rhbk_manage_federation_component.id }}&type=org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+    method: GET
+    validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
+    headers:
+      Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
+    status_code: [200]
+  register: rhbk_manage_federation_existing_mappers
+  no_log: "{{ rhbk_no_log | default(true) | bool }}"
+
+- name: Select missing LDAP user mappers
+  ansible.builtin.set_fact:
+    rhbk_manage_federation_missing_user_mappers: >-
+      {{
+        (rhbk_manage_federation_existing_mappers.json | default([]))
+        | infra.automation_development_office.rhbk_missing_ldap_user_mappers(
+            rhbk_manage_federation_desired_user_mappers
+          )
+      }}
+
+- name: Create missing LDAP user mappers
+  ansible.builtin.include_tasks: rhbk_create_one_ldap_user_mapper.yml
+  loop: "{{ rhbk_manage_federation_missing_user_mappers }}"
+  loop_control:
+    loop_var: ldap_user_mapper
+    label: "{{ ldap_user_mapper.name }}"
+  when: (rhbk_manage_federation_missing_user_mappers | default([]) | length) > 0
+
+- name: Re-read LDAP mappers after reconciliation
+  ansible.builtin.uri:
+    url: >-
+      {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/components?parent={{ rhbk_manage_federation_component.id }}&type=org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+    method: GET
+    validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
+    headers:
+      Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
+    status_code: [200]
+  register: rhbk_manage_federation_mappers_after
+  no_log: "{{ rhbk_no_log | default(true) | bool }}"
+
+- name: Evaluate required LDAP mapper readiness
+  ansible.builtin.set_fact:
+    rhbk_manage_federation_mapper_readiness: >-
+      {{
+        (rhbk_manage_federation_mappers_after.json | default([]))
+        | infra.automation_development_office.rhbk_ldap_mapper_readiness(
+            rhbk_manage_federation_ldap_config
+          )
+      }}
+
+- name: Assert required LDAP user mappers are present
+  ansible.builtin.assert:
+    that:
+      - rhbk_manage_federation_mapper_readiness.ready | bool
+      - rhbk_manage_federation_mapper_readiness.username_mapper_present | bool
+    fail_msg: >-
+      LDAP federation '{{ rhbk_federation_name }}' is missing required default
+      user mappers: {{ rhbk_manage_federation_mapper_readiness.missing | default([]) | join(', ') }}.
+      Without the username mapper, Keycloak reports
+      "User returned from LDAP has null username" and import fails.
+      Rerun LDAP federation so ADO can restore missing defaults in place.
+      Custom mappers and ldap-group-mapper were not deleted.

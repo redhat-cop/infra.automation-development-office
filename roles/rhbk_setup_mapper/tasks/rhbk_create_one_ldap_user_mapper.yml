@@ -1,11 +1,6 @@
----
-- name: Skip LDAP user mapper when it already exists
-  ansible.builtin.meta: end_host
-  when: >-
-    ldap_user_mapper.name in (
-      rhbk_setup_mapper_ldap_mappers.json | default([])
-      | map(attribute='name') | list
-    )
+# yamllint disable rule:line-length
+# Create one missing LDAP user mapper. Skip logic lives on the caller loop
+# so an existing mapper does not stop later mapper creation.
 
 - name: Normalize ldap user mapper config for Keycloak Component API
   ansible.builtin.set_fact:

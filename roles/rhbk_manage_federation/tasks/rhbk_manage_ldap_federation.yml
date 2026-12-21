@@ -125,29 +125,79 @@
     provider_id: ldap
     name: "{{ rhbk_federation_name }}"
     config: "{{ rhbk_manage_federation_ldap_config }}"
+    remove_unspecified_mappers: false
     state: present
     validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
   register: rhbk_manage_federation_ldap_provider
   no_log: "{{ rhbk_no_log | default(true) | bool }}"
 
+- name: Get Keycloak admin token for LDAP mapper and connection checks
+  ansible.builtin.uri:
+    url: "{{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: admin-cli
+      username: "{{ rhbk_admin_user }}"
+      password: "{{ rhbk_admin_password }}"
+    status_code: [200]
+  register: rhbk_manage_federation_token
+  no_log: true
+
+- name: Read back LDAP federation component after apply
+  ansible.builtin.uri:
+    url: >-
+      {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/components?type=org.keycloak.storage.UserStorageProvider
+    method: GET
+    validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
+    headers:
+      Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
+    status_code: [200]
+  register: rhbk_manage_federation_components
+  no_log: true
+
+- name: Select applied LDAP federation component
+  ansible.builtin.set_fact:
+    rhbk_manage_federation_component: >-
+      {{
+        (rhbk_manage_federation_components.json | default([]))
+        | selectattr('name', 'equalto', rhbk_federation_name)
+        | list
+        | first
+        | default({}, true)
+      }}
+
+- name: Assert LDAP federation provider exists after apply
+  ansible.builtin.assert:
+    that:
+      - (rhbk_manage_federation_component.id | default('') | string | length) > 0
+    fail_msg: >-
+      LDAP federation '{{ rhbk_federation_name }}' was not found in realm
+      '{{ rhbk_realm }}' after apply. Mapper reconciliation was not started.
+
+- name: Reconcile missing required LDAP user mappers
+  ansible.builtin.import_tasks: rhbk_reconcile_ldap_user_mappers.yml
+
+- name: Report LDAP federation provider configuration outcome
+  ansible.builtin.debug:
+    msg: >-
+      Provider configuration: LDAP federation '{{ rhbk_federation_name }}'
+      applied with remove_unspecified_mappers=false
+      (changed={{ rhbk_manage_federation_ldap_provider.changed | default(false) }}).
+
+- name: Report LDAP mapper readiness outcome
+  ansible.builtin.debug:
+    msg: >-
+      Mapper readiness: required default mappers present for
+      '{{ rhbk_federation_name }}'
+      (username mapper={{ rhbk_manage_federation_mapper_readiness.username_mapper_present | default(false) }};
+      missing={{ rhbk_manage_federation_mapper_readiness.missing | default([]) }}).
+
 - name: Login to Keycloak for LDAP validation
   when: rhbk_federation_test_connection | default(true) | bool
   block:
-    - name: Get Keycloak admin token for LDAP tests
-      ansible.builtin.uri:
-        url: "{{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/realms/master/protocol/openid-connect/token"
-        method: POST
-        validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
-        body_format: form-urlencoded
-        body:
-          grant_type: password
-          client_id: admin-cli
-          username: "{{ rhbk_admin_user }}"
-          password: "{{ rhbk_admin_password }}"
-        status_code: [200]
-      register: rhbk_manage_federation_token
-      no_log: true
-
     - name: Test LDAP connection URL from Keycloak
       ansible.builtin.uri:
         url: "{{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/testLDAPConnection"
@@ -213,29 +263,6 @@
           {{ rhbk_manage_federation_ldap_bind_test.json | default(rhbk_manage_federation_ldap_bind_test.msg) | truncate(200, true, '...') }}).
           Check Bind DN and bind password. Sync was not run.
 
-    - name: Read back LDAP federation component and confirm required fields
-      ansible.builtin.uri:
-        url: >-
-          {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/components?type=org.keycloak.storage.UserStorageProvider
-        method: GET
-        validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
-        headers:
-          Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
-        status_code: [200]
-      register: rhbk_manage_federation_components
-      no_log: true
-
-    - name: Select applied LDAP federation component
-      ansible.builtin.set_fact:
-        rhbk_manage_federation_component: >-
-          {{
-            (rhbk_manage_federation_components.json | default([]))
-            | selectattr('name', 'equalto', rhbk_federation_name)
-            | list
-            | first
-            | default({}, true)
-          }}
-
     - name: Assert deployed LDAP federation has Connection URL and Bind DN
       vars:
         _cfg: "{{ rhbk_manage_federation_component.config | default({}) }}"
@@ -267,31 +294,57 @@
           users_set={{ (_users | trim | length) > 0 }}).
           Check ldap_config generation and rerun federation configuration.
 
-    - name: Optional LDAP user sync verification (disabled by default)
-      when:
-        - rhbk_federation_verify_sync | default(false) | bool
-        - (rhbk_manage_federation_component.id | default('') | string | length) > 0
-      block:
-        - name: Trigger Keycloak LDAP changed users sync
-          ansible.builtin.uri:
-            url: >-
-              {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/user-storage/{{ rhbk_manage_federation_component.id }}/sync?action=triggerChangedUsersSync
-            method: POST
-            validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
-            headers:
-              Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
-            status_code: [200, 204, 400, 500]
-          register: rhbk_manage_federation_sync
-          no_log: true
+- name: Optional LDAP user sync verification (disabled by default)
+  when:
+    - rhbk_federation_verify_sync | default(false) | bool
+    - (rhbk_manage_federation_component.id | default('') | string | length) > 0
+  block:
+    - name: Trigger Keycloak LDAP changed users sync
+      ansible.builtin.uri:
+        url: >-
+          {{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/user-storage/{{ rhbk_manage_federation_component.id }}/sync?action=triggerChangedUsersSync
+        method: POST
+        validate_certs: "{{ rhbk_verify_ssl | bool | string | lower }}"
+        headers:
+          Authorization: "Bearer {{ rhbk_manage_federation_token.json.access_token }}"
+        status_code: [200, 204, 400, 500]
+      register: rhbk_manage_federation_sync
+      no_log: true
 
-        - name: Assert optional LDAP sync did not return an error payload
-          ansible.builtin.assert:
-            that:
-              - (rhbk_manage_federation_sync.status | default(0)) in [200, 204]
-            fail_msg: >-
-              Keycloak LDAP sync failed for '{{ rhbk_federation_name }}'
-              (HTTP {{ rhbk_manage_federation_sync.status | default('n/a') }}:
-              {{ rhbk_manage_federation_sync.json | default(rhbk_manage_federation_sync.msg) | truncate(300, true, '...') }}).
-              Connection/bind may be OK while sync still fails (mapper/UUID/scope).
-              Check Keycloak pod logs for UnknownError and fix uuidLDAPAttribute /
-              searchScope / usersDn for FreeIPA (ipaUniqueID, searchScope=2).
+    - name: Parse optional LDAP sync result including failed count
+      ansible.builtin.set_fact:
+        rhbk_manage_federation_sync_result: >-
+          {{
+            rhbk_manage_federation_sync
+            | infra.automation_development_office.rhbk_parse_ldap_sync_result
+          }}
+
+    - name: Report LDAP synchronization outcome
+      ansible.builtin.debug:
+        msg: >-
+          Synchronization: HTTP {{ rhbk_manage_federation_sync_result.http_status | default('n/a') }};
+          added={{ rhbk_manage_federation_sync_result.added | default(0) }};
+          updated={{ rhbk_manage_federation_sync_result.updated | default(0) }};
+          removed={{ rhbk_manage_federation_sync_result.removed | default(0) }};
+          failed={{ rhbk_manage_federation_sync_result.failed | default(0) }}.
+          Zero imported users is acceptable when failed is 0.
+
+    - name: Assert optional LDAP sync imported users without failures
+      ansible.builtin.assert:
+        that:
+          - rhbk_manage_federation_sync_result.ok | bool
+        fail_msg: >-
+          Keycloak LDAP sync for '{{ rhbk_federation_name }}' did not succeed
+          (HTTP {{ rhbk_manage_federation_sync_result.http_status | default('n/a') }};
+          failed={{ rhbk_manage_federation_sync_result.failed | default('n/a') }};
+          status={{ rhbk_manage_federation_sync_result.status | default('') }}).
+          HTTP success is not enough when users fail to import.
+          A missing username mapper produces "User returned from LDAP has null username".
+          Connection/bind may be OK while sync still fails (mapper/UUID/scope).
+
+- name: Report LDAP synchronization skipped
+  ansible.builtin.debug:
+    msg: >-
+      Synchronization: skipped (rhbk_federation_verify_sync is false).
+      User sync is optional and is not run on every federation execution.
+  when: not (rhbk_federation_verify_sync | default(false) | bool)

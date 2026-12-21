@@ -3553,6 +3553,28 @@ def merge_component(component, cfg):
                 )
                 if rhbk_ldap_federation.merge_ldap_config_into_vault(vault_data, built_ldap):
                     vault_data_changed = True
+                existing_user_mappers = vault_data.get("ldap_user_mappers")
+                if not isinstance(existing_user_mappers, list):
+                    existing_user_mappers = []
+                generated_user_mappers = rhbk_ldap_federation.generated_ldap_user_mappers(
+                    built_ldap,
+                    existing_user_mappers,
+                )
+                if generated_user_mappers != existing_user_mappers:
+                    vault_data["ldap_user_mappers"] = generated_user_mappers
+                    vault_data_changed = True
+                vars_data["ldap_user_mapper_names"] = [
+                    str(item.get("name"))
+                    for item in generated_user_mappers
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                vars_data_changed = True
+                verify_sync = public_values.get("federation_verify_sync")
+                vars_data["rhbk_federation_verify_sync"] = bool(
+                    verify_sync is True
+                    or str(verify_sync or "").strip().lower() in {"1", "true", "yes", "on"}
+                )
+                vars_data_changed = True
                 # Keep bindCredential only in vault. Non-secret keys in vars help
                 # operators inspect Connection URL / Bind DN without opening vault.
                 public_ldap = {

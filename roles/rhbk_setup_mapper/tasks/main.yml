@@ -2,7 +2,7 @@
   ansible.builtin.import_tasks: rhbk_setup_group_mapper.yml
   when: state == "present"
 
-- name: Create IdM LDAP user attribute mappers
+- name: Reconcile required LDAP user attribute mappers
   ansible.builtin.import_tasks: rhbk_setup_ldap_user_mappers.yml
   when:
     - state == "present"

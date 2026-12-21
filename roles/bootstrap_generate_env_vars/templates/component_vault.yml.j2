@@ -135,6 +135,8 @@ ocp_rhbk_admin_password: ""
    selected; existing vault values are preserved when Federation is unselected. #}
 ldap_config: {}
 ldap_group_config: {}
+{# Empty until overlay writes Keycloak default user mappers plus extras.
+   Roles restore required defaults even when this list stays empty. #}
 ldap_user_mappers: []
 
 {% elif component_name == 'dev_hub' %}
