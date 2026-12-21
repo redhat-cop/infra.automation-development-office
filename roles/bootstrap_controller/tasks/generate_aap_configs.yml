@@ -1562,7 +1562,7 @@
             realm_id = "Deploy RHBK Realm"
             deploy_rhbk_id = "Deploy RHBK"
             realm_children = [
-                "RHBK 389ds Federation",
+                "RHBK LDAP Federation",
                 "RHBK EntraID",
                 "RHBK Client Scopes",
                 "RHBK LDAP Group Mapper",
@@ -1586,7 +1586,7 @@
                 for parent_id in (
                     "Deploy RHBK",
                     "Deploy RHBK Realm",
-                    "RHBK 389ds Federation",
+                    "RHBK LDAP Federation",
                     "RHBK EntraID",
                 ):
                     parent = kept_by_id.get(parent_id)

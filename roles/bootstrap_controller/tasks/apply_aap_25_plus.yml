@@ -826,6 +826,13 @@
     - controller_templates | default([]) | length > 0
     - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)
 
+- name: AAP 2.5+ | Rename legacy RHBK 389ds Federation job template when safe
+  ansible.builtin.include_tasks: rename_legacy_rhbk_federation_jt.yml
+  when:
+    - bootstrap_controller_apply_aap_configs | default(false) | bool
+    - controller_templates | default([]) | length > 0
+    - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)
+
 - name: AAP 2.5+ | Reset generated workflow list  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
     controller_workflow_job_templates: []

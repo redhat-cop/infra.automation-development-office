@@ -1,0 +1,12 @@
+---
+bugfixes:
+  - >-
+    bootstrap_controller - Rename the managed RHBK federation job template and
+    workflow node from ``RHBK 389ds Federation`` to ``RHBK LDAP Federation``.
+    The playbook configures generic LDAP user federation. When the legacy
+    organization-prefixed template exists and the new name is unused,
+    bootstrap renames it in place and does not delete either template.
+  - >-
+    bootstrap_controller - RHBK Client Scopes no longer waits on LDAP
+    Federation. LDAP Group Mapper still runs after Federation when both nodes
+    are present.

@@ -58,6 +58,17 @@
         | bool
       )
 
+- name: AAP 2.4 | Rename legacy RHBK 389ds Federation job template when safe
+  ansible.builtin.include_tasks: rename_legacy_rhbk_federation_jt.yml
+  when:
+    - controller_templates | default([]) | length > 0
+    - >-
+      not (
+        bootstrap_controller_hub_update_collection_only
+        | default(false)
+        | bool
+      )
+
 - name: AAP 2.4 | Job templates
   ansible.builtin.include_role:
     name: infra.controller_configuration.job_templates
