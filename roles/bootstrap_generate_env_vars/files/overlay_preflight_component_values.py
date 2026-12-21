@@ -2927,6 +2927,15 @@ def merge_component(component, cfg):
                     f"keycloak.{apps_domain}" if apps_domain else None,
                 )
             )
+            # Existing Keycloak Skip TLS. Unset verifies certificates.
+            # Role default rhbk_verify_ssl is false; generation must write the
+            # form value so Test Connection and execution stay aligned.
+            _rhbk_skip_tls = as_bool(public_values.get("skip_tls_verify"), False)
+            vars_data["rhbk_skip_tls_verify"] = _rhbk_skip_tls
+            vars_data["rhbk_verify_ssl"] = not _rhbk_skip_tls
+            vars_data["components_env"]["rhbk"]["skip_tls_verify"] = _rhbk_skip_tls
+            vars_data["components_env"]["rhbk"]["rhbk_verify_ssl"] = not _rhbk_skip_tls
+            vars_data_changed = True
             if _rhbk_host:
                 vars_data["components_env"]["rhbk"]["hostname"] = _rhbk_host
                 # Federation / IdP / mapper / OIDC roles share this host.
@@ -5774,6 +5783,13 @@ def merge_component(component, cfg):
                 vars_data["idm_ad_trust_map_ad_admins_group"] = public_values["ad_map_admins_group"]
             if "ad_configure_groups" in public_values:
                 vars_data["idm_ad_trust_configure_groups"] = public_values["ad_configure_groups"]
+            _idm_skip_tls = as_bool(public_values.get("skip_tls_verify"), False)
+            vars_data["idm_skip_tls_verify"] = _idm_skip_tls
+            vars_data["idm_validate_certs"] = not _idm_skip_tls
+            # IdM DNS talks to the IPA API over HTTPS and reads this role knob.
+            vars_data["idm_dns_validate_certs"] = not _idm_skip_tls
+            vars_data["components_env"]["idm"]["skip_tls_verify"] = _idm_skip_tls
+            vars_data["components_env"]["idm"]["validate_certs"] = not _idm_skip_tls
 
         if component == "rhel":
             vars_data.setdefault("components_env", {}).setdefault("rhel", {})
@@ -6649,6 +6665,18 @@ def apply_openshift_oauth_rhbk():
             rhbk_vars.pop(key, None)
     if "ocp_rhbk_verify_ssl" in own_values:
         rhbk_vars["ocp_rhbk_verify_ssl"] = own_values["ocp_rhbk_verify_ssl"]
+    _rhbk_cfg = (preflight.get("component_config") or {}).get("rhbk") or {}
+    if isinstance(_rhbk_cfg, dict) and (
+        "rhbk" in [str(x).strip().lower() for x in (preflight.get("components") or [])]
+        or "rhbk" in [
+            str(x).strip().lower()
+            for x in ((preflight.get("component_apps") or {}).get("openshift") or [])
+        ]
+        or "skip_tls_verify" in _rhbk_cfg
+    ):
+        _rhbk_skip_tls = as_bool(_rhbk_cfg.get("skip_tls_verify"), False)
+        rhbk_vars["rhbk_skip_tls_verify"] = _rhbk_skip_tls
+        rhbk_vars["rhbk_verify_ssl"] = not _rhbk_skip_tls
     write_yaml(rhbk_vars_path, rhbk_vars, "0644")
 
     for stale_key in (

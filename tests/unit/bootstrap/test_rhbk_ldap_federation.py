@@ -165,7 +165,12 @@ def test_merge_ldap_config_into_vault_preserves_password_and_drops_blanks():
     assert "" not in vault["ldap_config"].values()
 
 
-def _run_overlay(tmp_path: Path, rhbk_cfg: dict, options: list[str] | None = None) -> dict:
+def _run_overlay(
+    tmp_path: Path,
+    rhbk_cfg: dict,
+    options: list[str] | None = None,
+    extra_preflight: dict | None = None,
+) -> dict:
     env_dir = tmp_path / "env"
     env_dir.mkdir()
     # Seed a vault with blank URL to reproduce the wipe failure mode.
@@ -197,6 +202,8 @@ def _run_overlay(tmp_path: Path, rhbk_cfg: dict, options: list[str] | None = Non
             }
         },
     }
+    if extra_preflight:
+        preflight.update(extra_preflight)
     preflight_path = tmp_path / "preflight.json"
     preflight_path.write_text(json.dumps(preflight), encoding="utf-8")
     env = {
@@ -324,3 +331,128 @@ def test_overlay_client_scopes_and_token_mappers_and_idp(tmp_path: Path):
     assert len(mappers) == 1
     assert mappers[0]["client_id"] == "grafana-client"
     assert mappers[0]["mapper_type"] == "oidc-group-membership-mapper"
+
+
+def test_plain_ldap_does_not_enable_starttls_or_skip_truststore():
+    mod = _load_helper()
+    cfg = mod.build_rhbk_ldap_config(
+        public={
+            "federation_provider": "ldap",
+            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_bind_dn": "cn=Directory Manager",
+            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_skip_tls_verify": True,
+            "federation_start_tls": False,
+        },
+        secret={"federation_bind_password": "secret"},
+    )
+    assert cfg["startTls"] == "false"
+    assert cfg["useTruststoreSpi"] == "ldapsOnly"
+
+
+def test_ldaps_and_starttls_honor_skip_tls():
+    mod = _load_helper()
+    verified = mod.build_rhbk_ldap_config(
+        public={
+            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_bind_dn": "cn=Directory Manager",
+            "federation_users_dn": "cn=users,dc=example,dc=com",
+            "federation_skip_tls_verify": False,
+        },
+        secret={"federation_bind_password": "secret"},
+    )
+    skipped = mod.build_rhbk_ldap_config(
+        public={
+            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_bind_dn": "cn=Directory Manager",
+            "federation_users_dn": "cn=users,dc=example,dc=com",
+            "federation_start_tls": True,
+            "federation_skip_tls_verify": True,
+        },
+        secret={"federation_bind_password": "secret"},
+    )
+    assert verified["useTruststoreSpi"] == "ldapsOnly"
+    assert skipped["startTls"] == "true"
+    assert skipped["useTruststoreSpi"] == "never"
+
+
+def test_overlay_writes_rhbk_verify_ssl_from_skip_tls(tmp_path: Path):
+    (tmp_path / "verify").mkdir()
+    (tmp_path / "skip").mkdir()
+    verified = _run_overlay(
+        tmp_path / "verify",
+        {
+            "skip_tls_verify": False,
+            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_bind_dn": "cn=Directory Manager",
+            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_bind_password": "pw",
+        },
+    )
+    skipped = _run_overlay(
+        tmp_path / "skip",
+        {
+            "skip_tls_verify": True,
+            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_bind_dn": "cn=Directory Manager",
+            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_bind_password": "pw",
+            "federation_skip_tls_verify": True,
+        },
+    )
+    assert verified["vars"]["rhbk_verify_ssl"] is True
+    assert skipped["vars"]["rhbk_verify_ssl"] is False
+    assert skipped["vault"]["ldap_config"]["useTruststoreSpi"] == "never"
+
+
+def test_overlay_rhbk_skip_tls_is_the_same_for_standalone_generation(tmp_path: Path):
+    (tmp_path / "aap").mkdir()
+    (tmp_path / "standalone").mkdir()
+    aap = _run_overlay(
+        tmp_path / "aap",
+        {"skip_tls_verify": True},
+        extra_preflight={"aap": {"enabled": True, "standalone_run": False}},
+    )
+    standalone = _run_overlay(
+        tmp_path / "standalone",
+        {"skip_tls_verify": True},
+        extra_preflight={"aap": {"enabled": False, "standalone_run": True}},
+    )
+    assert aap["vars"]["rhbk_verify_ssl"] is False
+    assert standalone["vars"]["rhbk_verify_ssl"] is False
+
+
+def test_overlay_writes_idm_validate_certs_from_skip_tls(tmp_path: Path):
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    (env_dir / "vars_idm.yml").write_text("{}\n", encoding="utf-8")
+    preflight = {
+        "environment": "t",
+        "components": ["idm"],
+        "component_options": {"idm": ["idm_dns_install"]},
+        "component_config": {
+            "idm": {
+                "hostname": "idm.example.test",
+                "skip_tls_verify": True,
+            }
+        },
+    }
+    preflight_path = tmp_path / "preflight.json"
+    preflight_path.write_text(json.dumps(preflight), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        env={
+            **os.environ,
+            "ADO_PREFLIGHT_JSON": str(preflight_path),
+            "ADO_ENV_DIR": str(env_dir),
+            "ADO_SELECTED_COMPONENTS": '["idm"]',
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    vars_data = yaml.safe_load((env_dir / "vars_idm.yml").read_text(encoding="utf-8"))
+    assert vars_data["idm_skip_tls_verify"] is True
+    assert vars_data["idm_validate_certs"] is False
+    assert vars_data["idm_dns_validate_certs"] is False

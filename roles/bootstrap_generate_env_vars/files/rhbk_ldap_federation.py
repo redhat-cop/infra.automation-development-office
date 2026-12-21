@@ -238,7 +238,39 @@ def build_rhbk_ldap_config(
     if vendor:
         merged["vendor"] = vendor if vendor.lower() not in {"freeipa", "idm", "ipa"} else "rhds"
 
+    merged.update(ldap_federation_tls_settings(pub, merged.get("connectionUrl")))
     return merged
+
+
+def _truthy(value: Any) -> bool:
+    if value is True:
+        return True
+    return _s(value).lower() in {"1", "true", "yes", "y", "on"}
+
+
+def ldap_federation_tls_settings(
+    public: Optional[Mapping[str, Any]] = None,
+    connection_url: Any = "",
+) -> dict[str, str]:
+    """Map Federation Skip TLS / StartTLS onto Keycloak ldap_config.
+
+    Plain ldap:// without StartTLS is not encrypted. LDAPS and StartTLS verify
+    certificates unless Skip TLS is checked. Skip uses useTruststoreSpi=never.
+    """
+    pub = dict(public or {})
+    url = _first(connection_url, pub.get("federation_ldap_url"), pub.get("connectionUrl"))
+    lowered = url.lower()
+    ldaps = lowered.startswith("ldaps://")
+    start_tls = (not ldaps) and lowered.startswith("ldap://") and _truthy(
+        pub.get("federation_start_tls")
+    )
+    skip = _truthy(pub.get("federation_skip_tls_verify"))
+    if not ldaps and not start_tls:
+        return {"startTls": "false", "useTruststoreSpi": "ldapsOnly"}
+    return {
+        "startTls": "true" if start_tls else "false",
+        "useTruststoreSpi": "never" if skip else ("always" if start_tls else "ldapsOnly"),
+    }
 
 
 def merge_ldap_config_into_vault(

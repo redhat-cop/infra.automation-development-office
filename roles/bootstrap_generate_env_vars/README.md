@@ -453,6 +453,16 @@ Neither mode creates or changes a Keycloak client. The role only reads the clien
 secret with the admin credentials, so the client must already exist in the realm.
 No ``rhbk_client`` / ``rhbk_clients`` entry is generated for OpenShift OAuth itself.
 
+Existing Keycloak certificate verification follows
+``component_config.rhbk.skip_tls_verify``. Unset or false writes
+``rhbk_verify_ssl: true``. True writes ``rhbk_verify_ssl: false``. LDAP
+Federation uses ``federation_skip_tls_verify`` and ``federation_start_tls``:
+plain ``ldap://`` stays unencrypted; LDAPS and StartTLS verify unless Skip TLS
+is set (``useTruststoreSpi: never``). IdM writes ``idm_validate_certs`` and
+``idm_dns_validate_certs`` as the inverse of
+``component_config.idm.skip_tls_verify``. These mappings apply to AAP and
+standalone bootstrap generation.
+
 Keycloak client ownership is per row in ``component_config.rhbk.clients``:
 
 * ``create_client`` omitted, null, blank, or true (default) — ADO creates or

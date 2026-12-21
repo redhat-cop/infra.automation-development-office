@@ -1,0 +1,8 @@
+---
+bugfixes:
+  - bootstrap_generate_env_vars - Honor Preflight Skip TLS for Existing
+    Keycloak, LDAP Federation (LDAPS/StartTLS), and IdM when generating
+    ``rhbk_verify_ssl``, federation ``startTls`` / ``useTruststoreSpi``,
+    ``idm_validate_certs``, and ``idm_dns_validate_certs``. Unset Skip TLS
+    verifies certificates so connection tests and AAP or standalone execution
+    use the same setting.
