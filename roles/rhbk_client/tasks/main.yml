@@ -1,13 +1,22 @@
 - name: Create RHBK Client
   ansible.builtin.import_tasks: rhbk_create_client.yml
-  when: state == "present"
+  when:
+    - state == "present"
+    - not (rhbk_client_mappers_only | default(false) | bool)
 
 - name: Attach default client scopes to OIDC client
   ansible.builtin.import_tasks: rhbk_attach_default_client_scopes.yml
   when:
     - state == "present"
+    - not (rhbk_client_mappers_only | default(false) | bool)
     - (rhbk_attach_default_client_scopes | default(true) | bool)
     - (rhbk_default_client_scopes | default(['groups']) | length) > 0
+
+- name: Apply client protocol mappers
+  ansible.builtin.import_tasks: rhbk_apply_protocol_mappers.yml
+  when:
+    - state == "present"
+    - (rhbk_protocol_mappers | default([]) | length) > 0
 
 - name: Delete RHBK client
   ansible.builtin.import_tasks: rhbk_delete_client.yml

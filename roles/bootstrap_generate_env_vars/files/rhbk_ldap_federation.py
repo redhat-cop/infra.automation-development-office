@@ -71,6 +71,21 @@ def freeipa_ldap_attribute_defaults() -> dict[str, str]:
     }
 
 
+LDAP_GROUP_MAPPER_MODES = ("READ_ONLY", "LDAP_ONLY", "IMPORT")
+
+
+def normalize_ldap_group_mapper_mode(value: Any) -> str:
+    """Return a Keycloak group-ldap-mapper mode. Unknown values use READ_ONLY."""
+    token = _s(value).upper().replace("-", "_")
+    if token in {"READONLY"}:
+        return "READ_ONLY"
+    if token in {"LDAPONLY"}:
+        return "LDAP_ONLY"
+    if token in LDAP_GROUP_MAPPER_MODES:
+        return token
+    return "READ_ONLY"
+
+
 def freeipa_ldap_group_mapper_defaults(users_dn: str = "") -> dict[str, str]:
     """group-ldap-mapper defaults for FreeIPA ``cn=groups,cn=accounts,...``."""
     groups_dn = ""
@@ -93,6 +108,55 @@ def freeipa_ldap_group_mapper_defaults(users_dn: str = "") -> dict[str, str]:
         "mode": "READ_ONLY",
         "user.roles.retrieve.strategy": "LOAD_GROUPS_BY_MEMBER_ATTRIBUTE",
     }
+
+
+def build_ldap_group_mapper_config(
+    *,
+    public: Mapping[str, Any],
+    existing: Optional[Mapping[str, Any]] = None,
+    users_dn: str = "",
+) -> dict[str, str]:
+    """Build ldap_group_config from Preflight LDAP Group Mapping fields.
+
+    Form values win. Empty form fields keep a previous non-empty value, then
+    FreeIPA-oriented defaults. Groups DN can be derived from Users DN.
+    """
+    pub = dict(public or {})
+    merged = {
+        key: _s(value)
+        for key, value in dict(existing or {}).items()
+        if _s(value)
+    }
+    defaults = freeipa_ldap_group_mapper_defaults(
+        _first(users_dn, pub.get("federation_users_dn"))
+    )
+    for key, value in defaults.items():
+        if not _s(merged.get(key)):
+            merged[key] = value
+
+    field_map = (
+        ("groups.dn", ("group_mapper_groups_dn", "groups.dn")),
+        ("mode", ("group_mapper_sync_mode", "group_mapper_mode", "mode")),
+        ("membership.ldap.attribute", ("group_mapper_membership_attribute",)),
+        ("membership.attribute.type", ("group_mapper_membership_attribute_type",)),
+        ("group.name.ldap.attribute", ("group_mapper_group_name_attribute",)),
+        ("group.object.classes", ("group_mapper_group_object_classes",)),
+        ("preserve.group.inheritance", ("group_mapper_preserve_inheritance",)),
+        ("ignore.missing.groups", ("group_mapper_ignore_missing_groups",)),
+    )
+    for target, keys in field_map:
+        incoming = _first(*(pub.get(key) for key in keys))
+        if incoming:
+            merged[target] = incoming
+
+    merged["mode"] = normalize_ldap_group_mapper_mode(merged.get("mode"))
+    if not _s(merged.get("groups.dn")):
+        derived = freeipa_ldap_group_mapper_defaults(
+            _first(users_dn, pub.get("federation_users_dn"))
+        ).get("groups.dn", "")
+        if derived:
+            merged["groups.dn"] = derived
+    return {key: _s(value) for key, value in merged.items() if _s(value) or key == "membership.user.ldap.attribute"}
 
 
 def build_rhbk_ldap_config(

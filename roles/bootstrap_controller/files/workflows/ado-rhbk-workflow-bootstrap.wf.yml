@@ -29,6 +29,7 @@ controller_workflow_job_templates:
           - RHBK Client Scopes
           - RHBK LDAP Group Mapper
           - Deploy RHBK Client
+          - RHBK Application Token Mappers
           - RHBK login events exporter
 
       - identifier: RHBK Client Scopes
@@ -59,6 +60,13 @@ controller_workflow_job_templates:
 
       - identifier: Deploy RHBK Client
         unified_job_template: ADO | Deploy RHBK Client
+        lookup_organization: "{{ bootstrap_controller_organization }}"
+        all_parents_must_converge: true
+        success_nodes:
+          - RHBK Application Token Mappers
+
+      - identifier: RHBK Application Token Mappers
+        unified_job_template: ADO | RHBK Application Token Mappers
         lookup_organization: "{{ bootstrap_controller_organization }}"
         all_parents_must_converge: true
 

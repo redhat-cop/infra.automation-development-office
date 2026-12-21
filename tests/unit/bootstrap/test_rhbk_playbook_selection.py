@@ -59,6 +59,12 @@ def test_playbook_components_gate_rhbk_install_like_grafana() -> None:
     scopes = scopes[: scopes.find("              ['rhbk_mapper']")]
     assert "oauth_rhbk" not in scopes
     assert "'client_scopes' in (" in scopes
+    mapper = text[text.find("              ['rhbk_mapper']"):]
+    mapper = mapper[: mapper.find("              ['rhbk_client_mappers']")]
+    assert "'group_mapper' in (" in mapper
+    assert "'client_mappers' in (" not in mapper
+    token_mappers = text[text.find("              ['rhbk_client_mappers']"):]
+    assert "'client_mappers' in (" in token_mappers
 
 
 def test_overlay_defaults_login_exporter_off(tmp_path: Path) -> None:

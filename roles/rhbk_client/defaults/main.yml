@@ -32,3 +32,5 @@ rhbk_host: >-
 rhbk_verify_ssl: false
 rhbk_attach_default_client_scopes: true
 rhbk_default_client_scopes: "{{ rhbk_oidc_default_client_scopes | default(['groups']) }}"
+rhbk_protocol_mappers: []
+rhbk_client_mappers_only: false

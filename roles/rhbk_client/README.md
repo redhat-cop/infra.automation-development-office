@@ -26,6 +26,8 @@ Automation Development Office
 | `rhbk_client_state` | Desired state used by role tasks when supported. |
 | `rhbk_default_client_scopes` | Client scope names to attach as defaults after create (e.g. `groups`). |
 | `rhbk_attach_default_client_scopes` | When true, attach `rhbk_default_client_scopes` after client create. |
+| `rhbk_protocol_mappers` | Optional OIDC protocol mapper list applied to the target client. |
+| `rhbk_client_mappers_only` | When true, skip client create/update and only apply protocol mappers to an existing client. |
 
 ## 🚀 Role Usage
 

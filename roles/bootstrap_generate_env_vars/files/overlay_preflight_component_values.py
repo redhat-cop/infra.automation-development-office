@@ -248,6 +248,9 @@ def is_secret_key(key):
     # Names of Kubernetes Secrets (not credential values).
     if k in {"hub_s3_secret", "hub_azure_secret", "database_secret"}:
         return False
+    # Application Token Mapper definitions are public form data, not credentials.
+    if k in {"application_token_mappers"}:
+        return False
     return any(
         x in k
         for x in [
@@ -3466,6 +3469,13 @@ def merge_component(component, cfg):
                 "group_mapper_claim",
                 "group_mapper_group_path",
                 "group_mapper_sync_mode",
+                "group_mapper_groups_dn",
+                "group_mapper_membership_attribute",
+                "group_mapper_membership_attribute_type",
+                "group_mapper_group_name_attribute",
+                "group_mapper_group_object_classes",
+                "group_mapper_preserve_inheritance",
+                "group_mapper_ignore_missing_groups",
                 "federation_name",
                 "federation_provider",
                 "federation_ldap_url",
@@ -3486,6 +3496,32 @@ def merge_component(component, cfg):
             elif "client_scopes" in (preflight.get("component_options") or {}).get("rhbk", []):
                 vars_data["client_scope_name"] = "groups"
                 vars_data["rhbk_client_scope_name"] = "groups"
+            scope_protocol = first_present(
+                public_values.get("client_scope_protocol"),
+                public_values.get("rhbk_client_scope_protocol"),
+            )
+            if scope_protocol is not None and str(scope_protocol).strip():
+                vars_data["rhbk_client_scope_protocol"] = str(scope_protocol).strip()
+            elif "client_scopes" in (preflight.get("component_options") or {}).get("rhbk", []):
+                vars_data["rhbk_client_scope_protocol"] = "openid-connect"
+            scope_mapper_name = first_present(
+                public_values.get("client_scope_mapper_name"),
+                public_values.get("rhbk_client_mapper_name"),
+            )
+            if scope_mapper_name is not None and str(scope_mapper_name).strip():
+                vars_data["rhbk_client_mapper_name"] = str(scope_mapper_name).strip()
+            scope_mapper_claim = first_present(
+                public_values.get("client_scope_mapper_claim"),
+                public_values.get("group_mapper_claim"),
+            )
+            if scope_mapper_claim is not None and str(scope_mapper_claim).strip():
+                vars_data["rhbk_client_mapper_claim"] = str(scope_mapper_claim).strip()
+            scope_mapper_type = first_present(
+                public_values.get("client_scope_mapper_claim_type"),
+                public_values.get("rhbk_client_mapper_claim_type"),
+            )
+            if scope_mapper_type is not None and str(scope_mapper_type).strip():
+                vars_data["rhbk_client_mapper_claim_type"] = str(scope_mapper_type).strip()
             # Build Keycloak ldap_config for rhbk_manage_federation.
             # Authorization is explicit Step 4 Federation only — never infer from
             # populated federation_* fields, vault seeds, or collection defaults.
@@ -3520,8 +3556,10 @@ def merge_component(component, cfg):
                     vars_data_changed = True
                 group_cfg = vars_data.get("ldap_group_config")
                 if not isinstance(group_cfg, dict) or not group_cfg:
-                    defaults = rhbk_ldap_federation.freeipa_ldap_group_mapper_defaults(
-                        str(built_ldap.get("usersDn") or "")
+                    defaults = rhbk_ldap_federation.build_ldap_group_mapper_config(
+                        public=public_values,
+                        existing={},
+                        users_dn=str(built_ldap.get("usersDn") or ""),
                     )
                     if defaults.get("groups.dn"):
                         vars_data["ldap_group_config"] = defaults
@@ -3539,6 +3577,135 @@ def merge_component(component, cfg):
                 vars_data["rhbk_federation_name"] = default_fed
                 vault_data["rhbk_federation_name"] = default_fed
                 vault_data_changed = True
+                vars_data_changed = True
+
+            # LDAP Group Mapping can run against an existing provider. Build
+            # ldap_group_config from the form even when Federation is not selected.
+            if "group_mapper" in [str(x) for x in rhbk_opts]:
+                existing_group = vars_data.get("ldap_group_config")
+                if not isinstance(existing_group, dict):
+                    existing_group = {}
+                users_dn = str(
+                    first_present(
+                        public_values.get("federation_users_dn"),
+                        (vault_data.get("ldap_config") or {}).get("usersDn")
+                        if isinstance(vault_data.get("ldap_config"), dict)
+                        else None,
+                        "",
+                    )
+                    or ""
+                )
+                vars_data["ldap_group_config"] = (
+                    rhbk_ldap_federation.build_ldap_group_mapper_config(
+                        public=public_values,
+                        existing=existing_group,
+                        users_dn=users_dn,
+                    )
+                )
+                vars_data_changed = True
+
+            if "idp" in [str(x) for x in rhbk_opts]:
+                idp_alias = first_present(
+                    public_values.get("idp_alias"),
+                    public_values.get("entra_idp_alias"),
+                    public_values.get("idp_name"),
+                )
+                if idp_alias is not None and str(idp_alias).strip():
+                    vars_data["entra_idp_alias"] = str(idp_alias).strip()
+                    vars_data_changed = True
+                idp_client_id = first_present(
+                    public_values.get("idp_client_id"),
+                    public_values.get("entra_client_id"),
+                )
+                if idp_client_id is not None and str(idp_client_id).strip():
+                    vars_data["entra_client_id"] = str(idp_client_id).strip()
+                    vars_data_changed = True
+                discovery = str(
+                    first_present(
+                        public_values.get("idp_discovery_url"),
+                        public_values.get("rhbk_setup_idp_entra_discovery_url"),
+                    )
+                    or ""
+                ).strip()
+                if discovery:
+                    discovery = discovery.rstrip("/")
+                    suffix = "/.well-known/openid-configuration"
+                    if discovery.lower().endswith(suffix):
+                        discovery = discovery[: -len(suffix)]
+                    vars_data["rhbk_setup_idp_entra_discovery_url"] = discovery
+                    vars_data_changed = True
+                idp_secret = first_present(secret_values.get("idp_client_secret"))
+                if idp_secret is not None and str(idp_secret).strip():
+                    vault_data["entra_client_secret"] = QuotedString(str(idp_secret))
+                    vars_data["entra_client_secret"] = vault_ref("entra_client_secret")
+                    vault_data_changed = True
+                    vars_data_changed = True
+
+            if "client_mappers" in [str(x) for x in rhbk_opts]:
+                raw_mappers = public_values.get("application_token_mappers")
+                mapper_rows = raw_mappers if isinstance(raw_mappers, list) else []
+                normalized_mappers = []
+                for row in mapper_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    client_id = str(row.get("client_id") or "").strip()
+                    name = str(row.get("name") or "").strip()
+                    mapper_type = str(
+                        row.get("mapper_type") or row.get("protocolMapper") or ""
+                    ).strip()
+                    if not client_id or not name or not mapper_type:
+                        continue
+                    normalized_mappers.append(
+                        {
+                            "client_id": client_id,
+                            "name": name,
+                            "mapper_type": mapper_type,
+                            "protocolMapper": mapper_type,
+                            "claim": str(row.get("claim") or name).strip(),
+                            "claim_type": str(row.get("claim_type") or "String").strip(),
+                            "user_attribute": str(row.get("user_attribute") or "").strip(),
+                            "claim_value": str(row.get("claim_value") or "").strip(),
+                            "full_path": bool(row.get("full_path", False)),
+                            "protocol": "openid-connect",
+                        }
+                    )
+                if not normalized_mappers:
+                    legacy_name = str(public_values.get("client_mapper_name") or "").strip()
+                    legacy_client = str(
+                        first_present(
+                            public_values.get("client_mapper_client_id"),
+                            public_values.get("client"),
+                        )
+                        or ""
+                    ).strip()
+                    if legacy_name and legacy_client:
+                        normalized_mappers.append(
+                            {
+                                "client_id": legacy_client,
+                                "name": legacy_name,
+                                "mapper_type": (
+                                    "oidc-usermodel-attribute-mapper"
+                                    if str(public_values.get("client_mapper_user_attribute") or "").strip()
+                                    else "oidc-group-membership-mapper"
+                                ),
+                                "protocolMapper": (
+                                    "oidc-usermodel-attribute-mapper"
+                                    if str(public_values.get("client_mapper_user_attribute") or "").strip()
+                                    else "oidc-group-membership-mapper"
+                                ),
+                                "claim": str(public_values.get("client_mapper_claim") or legacy_name).strip(),
+                                "claim_type": str(
+                                    public_values.get("client_mapper_claim_type") or "String"
+                                ).strip(),
+                                "user_attribute": str(
+                                    public_values.get("client_mapper_user_attribute") or ""
+                                ).strip(),
+                                "claim_value": "",
+                                "full_path": False,
+                                "protocol": "openid-connect",
+                            }
+                        )
+                vars_data["rhbk_application_token_mappers"] = normalized_mappers
                 vars_data_changed = True
 
             if not rhbk_standalone_selected:

@@ -30,6 +30,7 @@ MAPPER = PLAYBOOKS / "ado-setup-mapper-bootstrap.yml"
 CLIENT = PLAYBOOKS / "ado-manage-client-bootstrap.yml"
 IDP = PLAYBOOKS / "ado-manage-entraid-idp.yml"
 SCOPES = PLAYBOOKS / "ado-manage-client-scope-bootstrap.yml"
+TOKEN_MAPPERS = PLAYBOOKS / "ado-manage-application-token-mappers-bootstrap.yml"
 VAULT_TMPL = (
     ROOT
     / "roles/bootstrap_generate_env_vars/templates/component_vault.yml.j2"
@@ -119,7 +120,7 @@ def test_option_to_playbook_matrix() -> None:
         "client": CLIENT,
         "idp": IDP,
         "client_scopes": SCOPES,
-        "client_mappers": MAPPER,
+        "client_mappers": TOKEN_MAPPERS,
     }
     for option, path in mapping.items():
         assert path.is_file(), f"Missing playbook for {option}: {path}"
@@ -128,6 +129,8 @@ def test_option_to_playbook_matrix() -> None:
     assert "import_playbook: ado-deploy-and-configure-bootstrap.yml" in orch
     assert "import_playbook: ado-manage-realm-bootstrap.yml" in orch
     assert "rhbk_selected_options" in orch
+    assert "import_playbook: ado-manage-application-token-mappers-bootstrap.yml" in orch
+    assert "'client_mappers' in" in orch
     assert "include_role" not in orch  # thin orchestrator — no direct roles
 
 

@@ -1,0 +1,58 @@
+---
+# yamllint disable rule:line-length
+# Day 2: add OIDC protocol mappers to existing application clients.
+# Selecting Application Token Mappers does not create clients.
+- name: ADO | Manage RHBK application token mappers
+  hosts: localhost
+  gather_facts: false
+  vars:
+    component: rhbk
+  vars_files:
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/infra_config_vars.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_openshift.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_{{ component }}.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vars_{{ component }}.yml"
+  no_log: false
+  pre_tasks:
+    - name: ADO | RHBK API pre_tasks
+      ansible.builtin.import_tasks: ado-rhbk-api-pre_tasks.yml
+
+    - name: ADO | Build application token mapper work list
+      ansible.builtin.set_fact:
+        rhbk_application_token_mapper_clients: >-
+          {{
+            rhbk_application_token_mappers
+            | default([])
+            | map(attribute='client_id')
+            | map('string')
+            | map('trim')
+            | reject('equalto', '')
+            | unique
+            | list
+          }}
+  tasks:
+    - name: ADO | Fail when no application token mappers were configured
+      ansible.builtin.fail:
+        msg: >-
+          Application Token Mappers is selected but
+          rhbk_application_token_mappers is empty. Add at least one mapper
+          with a target client ID, regenerate, and rerun.
+      when: (rhbk_application_token_mapper_clients | default([]) | length) == 0
+
+    - name: ADO | Apply token mappers to each target client
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.rhbk_client
+      vars:
+        rhbk_client: "{{ item }}"
+        rhbk_client_mappers_only: true
+        rhbk_attach_default_client_scopes: false
+        rhbk_protocol_mappers: >-
+          {{
+            rhbk_application_token_mappers
+            | default([])
+            | selectattr('client_id', 'equalto', item)
+            | list
+          }}
+      loop: "{{ rhbk_application_token_mapper_clients }}"
+      loop_control:
+        label: "{{ item }}"

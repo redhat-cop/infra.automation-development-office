@@ -1,0 +1,77 @@
+---
+# yamllint disable rule:line-length
+# Apply OIDC protocol mappers to an existing client. Create-if-missing by mapper
+# name. Does not create the client.
+- name: Assert protocol mapper target client is set
+  ansible.builtin.assert:
+    that:
+      - rhbk_client | default('') | length > 0
+      - rhbk_protocol_mappers is defined
+      - rhbk_protocol_mappers is sequence
+    fail_msg: >-
+      Application token mappers need rhbk_client and rhbk_protocol_mappers.
+      Select a configured or existing client ID before running this operation.
+
+- name: Login to RHBK and get admin token for protocol mappers
+  ansible.builtin.uri:
+    url: "{{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    headers:
+      Content-Type: "application/x-www-form-urlencoded"
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: admin-cli
+      username: "{{ rhbk_admin_user }}"
+      password: "{{ rhbk_admin_password }}"
+    validate_certs: "{{ rhbk_verify_ssl }}"
+    return_content: true
+  register: rhbk_client_mapper_auth
+  no_log: "{{ rhbk_no_log | default(true) }}"
+
+- name: Resolve Keycloak client for protocol mappers
+  ansible.builtin.uri:
+    url: "{{ rhbk_keycloak_base_url | default('https://' ~ rhbk_host) }}/admin/realms/{{ rhbk_realm }}/clients?clientId={{ rhbk_client | urlencode }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ rhbk_client_mapper_auth.json.access_token }}"
+    return_content: true
+    validate_certs: "{{ rhbk_verify_ssl }}"
+  register: rhbk_client_mapper_lookup
+
+- name: Fail when protocol mapper target client was not found
+  ansible.builtin.fail:
+    msg: >-
+      Client '{{ rhbk_client }}' was not found in realm '{{ rhbk_realm }}'.
+      Application Token Mappers targets an existing client. Create the client
+      first, or select Application Clients in this run. Parent creation is not
+      implied by selecting token mappers.
+  when: (rhbk_client_mapper_lookup.json | default([]) | length) == 0
+
+- name: Set client protocol-mappers API URL
+  ansible.builtin.set_fact:
+    rhbk_client_mapper_internal_id: "{{ rhbk_client_mapper_lookup.json[0].id }}"
+    rhbk_client_mappers_api: >-
+      {{
+        (rhbk_keycloak_base_url | default('https://' ~ rhbk_host))
+        ~ '/admin/realms/' ~ rhbk_realm
+        ~ '/clients/' ~ rhbk_client_mapper_lookup.json[0].id
+        ~ '/protocol-mappers/models'
+      }}
+
+- name: Get existing protocol mappers for client
+  ansible.builtin.uri:
+    url: "{{ rhbk_client_mappers_api }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ rhbk_client_mapper_auth.json.access_token }}"
+    return_content: true
+    validate_certs: "{{ rhbk_verify_ssl }}"
+  register: rhbk_client_existing_protocol_mappers
+
+- name: Create missing client protocol mappers
+  ansible.builtin.include_tasks: rhbk_create_one_protocol_mapper.yml
+  loop: "{{ rhbk_protocol_mappers }}"
+  loop_control:
+    loop_var: rhbk_protocol_mapper
+    label: "{{ rhbk_protocol_mapper.name | default('mapper') }}"

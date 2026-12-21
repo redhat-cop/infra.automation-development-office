@@ -431,6 +431,9 @@
       rhbk_mapper:
         - ado-rhbk-setup-mapper-bootstrap.jt.yml
 
+      rhbk_client_mappers:
+        - ado-rhbk-manage-application-token-mappers-bootstrap.jt.yml
+
       rhbk_client_scopes:
         - ado-rhbk-manage-client-scope-bootstrap.jt.yml
 
@@ -1567,6 +1570,7 @@
                 "RHBK Client Scopes",
                 "RHBK LDAP Group Mapper",
                 "Deploy RHBK Client",
+                "RHBK Application Token Mappers",
                 "RHBK login events exporter",
             ]
             if realm_id not in kept_ids and deploy_rhbk_id in kept_ids:

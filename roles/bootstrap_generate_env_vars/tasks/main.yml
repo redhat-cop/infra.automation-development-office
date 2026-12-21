@@ -432,15 +432,21 @@
               ['rhbk_mapper']
               if (
                 bootstrap_generate_env_vars_preflight_rhbk_selected
-                and (
-                  'group_mapper' in (
-                    bootstrap_generate_env_vars_preflight.component_options.rhbk
-                    | default([])
-                  )
-                  or 'client_mappers' in (
-                    bootstrap_generate_env_vars_preflight.component_options.rhbk
-                    | default([])
-                  )
+                and 'group_mapper' in (
+                  bootstrap_generate_env_vars_preflight.component_options.rhbk
+                  | default([])
+                )
+              )
+              else []
+            )
+            +
+            (
+              ['rhbk_client_mappers']
+              if (
+                bootstrap_generate_env_vars_preflight_rhbk_selected
+                and 'client_mappers' in (
+                  bootstrap_generate_env_vars_preflight.component_options.rhbk
+                  | default([])
                 )
               )
               else []

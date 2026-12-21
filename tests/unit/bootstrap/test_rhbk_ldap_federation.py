@@ -116,6 +116,21 @@ def test_blank_existing_connection_url_cleared_and_filled_from_form():
     assert cfg["bindCredential"] == "pw"
 
 
+def test_build_ldap_group_mapper_config_uses_form_mode_and_groups_dn():
+    mod = _load_helper()
+    cfg = mod.build_ldap_group_mapper_config(
+        public={
+            "group_mapper_groups_dn": "ou=Groups,dc=example,dc=com",
+            "group_mapper_sync_mode": "IMPORT",
+            "group_mapper_membership_attribute": "member",
+        },
+        users_dn="cn=users,dc=example,dc=com",
+    )
+    assert cfg["groups.dn"] == "ou=Groups,dc=example,dc=com"
+    assert cfg["mode"] == "IMPORT"
+    assert cfg["membership.ldap.attribute"] == "member"
+
+
 def test_group_mapper_defaults_from_users_dn():
     mod = _load_helper()
     groups = mod.freeipa_ldap_group_mapper_defaults(
@@ -150,7 +165,7 @@ def test_merge_ldap_config_into_vault_preserves_password_and_drops_blanks():
     assert "" not in vault["ldap_config"].values()
 
 
-def _run_overlay(tmp_path: Path, rhbk_cfg: dict) -> dict:
+def _run_overlay(tmp_path: Path, rhbk_cfg: dict, options: list[str] | None = None) -> dict:
     env_dir = tmp_path / "env"
     env_dir.mkdir()
     # Seed a vault with blank URL to reproduce the wipe failure mode.
@@ -172,7 +187,7 @@ def _run_overlay(tmp_path: Path, rhbk_cfg: dict) -> dict:
         "environment": "t",
         "components": ["openshift"],
         "component_apps": {"openshift": ["rhbk"]},
-        "component_options": {"rhbk": ["federation"]},
+        "component_options": {"rhbk": options or ["federation"]},
         "openshift": {"apps_domain": "apps.example.test"},
         "component_config": {
             "rhbk": {
@@ -244,3 +259,68 @@ def test_overlay_empty_form_keeps_seed_password_and_fills_url(tmp_path: Path):
     ldap = out["vault"]["ldap_config"]
     assert ldap["connectionUrl"] == "ldap://idm.server.lab"
     assert ldap["bindCredential"] == "seed-password"
+
+
+def test_overlay_group_mapper_without_federation_uses_form_fields(tmp_path: Path):
+    out = _run_overlay(
+        tmp_path,
+        {
+            "federation_name": "IDM",
+            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "group_mapper_groups_dn": "ou=Groups,dc=server,dc=lab",
+            "group_mapper_sync_mode": "IMPORT",
+            "group_mapper_membership_attribute": "member",
+            "group_mapper_membership_attribute_type": "DN",
+            "group_mapper_preserve_inheritance": "true",
+            "group_mapper_ignore_missing_groups": "false",
+        },
+        options=["group_mapper"],
+    )
+    groups = out["vars"].get("ldap_group_config") or {}
+    assert out["vars"].get("rhbk_federation_name") == "IDM"
+    assert groups.get("groups.dn") == "ou=Groups,dc=server,dc=lab"
+    assert groups.get("mode") == "IMPORT"
+    assert groups.get("preserve.group.inheritance") == "true"
+    assert "ldap_config" not in out["vars"] or not out["vars"].get("ldap_config_public")
+
+
+def test_overlay_client_scopes_and_token_mappers_and_idp(tmp_path: Path):
+    out = _run_overlay(
+        tmp_path,
+        {
+            "client_scope_name": "groups",
+            "client_scope_protocol": "openid-connect",
+            "client_scope_mapper_name": "groups",
+            "client_scope_mapper_claim": "groups",
+            "client_scope_mapper_claim_type": "String",
+            "idp_alias": "entra",
+            "idp_client_id": "app-id",
+            "idp_client_secret": "idp-secret",
+            "idp_discovery_url": "https://login.example.test/tenant/v2.0/.well-known/openid-configuration",
+            "application_token_mappers": [
+                {
+                    "client_id": "grafana-client",
+                    "name": "groups",
+                    "mapper_type": "oidc-group-membership-mapper",
+                    "claim": "groups",
+                    "claim_type": "String",
+                    "full_path": False,
+                }
+            ],
+        },
+        options=["client_scopes", "idp", "client_mappers"],
+    )
+    vars_data = out["vars"]
+    vault = out["vault"]
+    assert vars_data.get("rhbk_client_scope_name") == "groups"
+    assert vars_data.get("rhbk_client_scope_protocol") == "openid-connect"
+    assert vars_data.get("rhbk_client_mapper_claim") == "groups"
+    assert vars_data.get("rhbk_client_mapper_claim_type") == "String"
+    assert vars_data.get("entra_idp_alias") == "entra"
+    assert vars_data.get("entra_client_id") == "app-id"
+    assert vars_data.get("rhbk_setup_idp_entra_discovery_url") == "https://login.example.test/tenant/v2.0"
+    assert vault.get("entra_client_secret") == "idp-secret"
+    mappers = vars_data.get("rhbk_application_token_mappers") or []
+    assert len(mappers) == 1
+    assert mappers[0]["client_id"] == "grafana-client"
+    assert mappers[0]["mapper_type"] == "oidc-group-membership-mapper"
