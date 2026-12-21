@@ -2,15 +2,39 @@
 # yamllint disable rule:line-length
 # Apply OIDC protocol mappers to an existing client. Create-if-missing by mapper
 # name. Does not create the client.
+- name: Translate protocol mappers if the role entrypoint was skipped
+  ansible.builtin.set_fact:
+    rhbk_translated_protocol_mappers: >-
+      {{
+        rhbk_translated_protocol_mappers
+        | default(
+            rhbk_protocol_mappers
+            | infra.automation_development_office.rhbk_native_protocol_mappers
+          )
+      }}
+
 - name: Assert protocol mapper target client is set
   ansible.builtin.assert:
     that:
       - rhbk_client | default('') | length > 0
-      - rhbk_protocol_mappers is defined
-      - rhbk_protocol_mappers is sequence
+      - rhbk_translated_protocol_mappers is defined
+      - rhbk_translated_protocol_mappers is sequence
     fail_msg: >-
       Application token mappers need rhbk_client and rhbk_protocol_mappers.
       Select a configured or existing client ID before running this operation.
+
+- name: Assert protocol mappers were translated before Keycloak mutation
+  ansible.builtin.assert:
+    that:
+      - item.protocolMapper | default('') | length > 0
+      - item.config is mapping
+      - item.client_id is not defined
+    fail_msg: >-
+      Protocol mappers must be translated into name, protocolMapper and config
+      before they are sent to Keycloak. client_id stays on the client operation.
+  loop: "{{ rhbk_translated_protocol_mappers }}"
+  loop_control:
+    label: "{{ item.name | default('mapper') }}"
 
 - name: Login to RHBK and get admin token for protocol mappers
   ansible.builtin.uri:
@@ -71,7 +95,7 @@
 
 - name: Create missing client protocol mappers
   ansible.builtin.include_tasks: rhbk_create_one_protocol_mapper.yml
-  loop: "{{ rhbk_protocol_mappers }}"
+  loop: "{{ rhbk_translated_protocol_mappers }}"
   loop_control:
     loop_var: rhbk_protocol_mapper
     label: "{{ rhbk_protocol_mapper.name | default('mapper') }}"

@@ -1,28 +1,6 @@
 ---
 # yamllint disable rule:line-length
-- name: Build protocol mapper config
-  ansible.builtin.set_fact:
-    rhbk_protocol_mapper_config: >-
-      {{
-        rhbk_protocol_mapper.config
-        | default({
-            'claim.name': rhbk_protocol_mapper.claim | default(rhbk_protocol_mapper.name | default('groups')),
-            'claim.value': rhbk_protocol_mapper.claim_value | default(''),
-            'user.attribute': rhbk_protocol_mapper.user_attribute | default(''),
-            'full.path': (rhbk_protocol_mapper.full_path | default(false) | bool | ternary('true', 'false')),
-            'id.token.claim': 'true',
-            'access.token.claim': 'true',
-            'userinfo.token.claim': 'true',
-            'jsonType.label': rhbk_protocol_mapper.claim_type | default('String')
-          })
-      }}
-  when: >-
-    (rhbk_protocol_mapper.name | default('') | string)
-    not in (
-      rhbk_client_existing_protocol_mappers.json | default([])
-      | map(attribute='name') | list
-    )
-
+# rhbk_protocol_mapper is already translated to the native Keycloak schema.
 - name: Create client protocol mapper ({{ rhbk_protocol_mapper.name }})
   ansible.builtin.uri:
     url: "{{ rhbk_client_mappers_api }}"
@@ -34,8 +12,8 @@
     body:
       name: "{{ rhbk_protocol_mapper.name }}"
       protocol: "{{ rhbk_protocol_mapper.protocol | default('openid-connect') }}"
-      protocolMapper: "{{ rhbk_protocol_mapper.protocolMapper | default(rhbk_protocol_mapper.mapper_type) }}"
-      config: "{{ rhbk_protocol_mapper_config }}"
+      protocolMapper: "{{ rhbk_protocol_mapper.protocolMapper }}"
+      config: "{{ rhbk_protocol_mapper.config }}"
     status_code:
       - 201
       - 409

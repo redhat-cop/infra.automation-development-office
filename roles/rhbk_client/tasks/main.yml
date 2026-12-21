@@ -1,3 +1,9 @@
+- name: Translate protocol mappers before Keycloak mutation
+  ansible.builtin.import_tasks: rhbk_normalize_protocol_mappers.yml
+  when:
+    - state == "present"
+    - (rhbk_protocol_mappers | default([]) | length) > 0
+
 - name: Create RHBK Client
   ansible.builtin.import_tasks: rhbk_create_client.yml
   when:

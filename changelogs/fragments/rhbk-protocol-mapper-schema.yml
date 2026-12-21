@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    rhbk_client - Translate Preflight application token mapper fields into the
+    native Keycloak protocol mapper schema before calling
+    community.general.keycloak_client or the protocol-mappers API. Reject
+    unsupported mapper configurations before mutation, keep the target client ID
+    on the client operation, and classify module argument validation failures as
+    module-args instead of a generic API or connectivity error.

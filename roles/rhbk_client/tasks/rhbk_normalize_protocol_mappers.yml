@@ -1,0 +1,31 @@
+---
+# yamllint disable rule:line-length
+# Translate Preflight / ADO mapper rows into the native Keycloak schema before
+# any Keycloak API or community.general.keycloak_client call.
+# include_role vars outrank set_fact, so keep the translated list in a
+# separate fact. Callers must send rhbk_translated_protocol_mappers to
+# Keycloak, not the original rhbk_protocol_mappers value.
+- name: Translate protocol mappers into the native Keycloak schema
+  ansible.builtin.set_fact:
+    rhbk_translated_protocol_mappers: >-
+      {{
+        rhbk_protocol_mappers
+        | infra.automation_development_office.rhbk_native_protocol_mappers
+      }}
+
+- name: Assert each translated protocol mapper uses native Keycloak keys
+  ansible.builtin.assert:
+    that:
+      - item.name | default('') | length > 0
+      - item.protocolMapper | default('') | length > 0
+      - item.config is mapping
+      - item.client_id is not defined
+      - item.mapper_type is not defined
+      - item.claim is not defined
+    fail_msg: >-
+      Application token mapper configuration is incomplete after translation.
+      Each mapper needs name, protocolMapper and config. The target client ID
+      belongs on the client, not inside the protocol mapper.
+  loop: "{{ rhbk_translated_protocol_mappers }}"
+  loop_control:
+    label: "{{ item.name | default('mapper') }}"
