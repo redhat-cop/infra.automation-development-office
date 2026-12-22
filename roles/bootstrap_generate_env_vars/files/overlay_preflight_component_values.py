@@ -544,6 +544,7 @@ def rhbk_oidc_issuer_url(preflight, vars_data=None):
     host = first_present(
         rhbk_cfg.get("hostname"),
         rhbk_cfg.get("rhbk_hostname"),
+        rhbk_cfg.get("ocp_rhbk_hostname"),
         vars_data.get("rhbk_hostname"),
         vars_data.get("ocp_rhbk_hostname"),
         f"keycloak.{apps_domain}" if apps_domain else None,
@@ -551,6 +552,7 @@ def rhbk_oidc_issuer_url(preflight, vars_data=None):
     realm = first_present(
         rhbk_cfg.get("realm"),
         rhbk_cfg.get("rhbk_realm"),
+        rhbk_cfg.get("ocp_rhbk_realm"),
         vars_data.get("rhbk_realm"),
         vars_data.get("ocp_rhbk_realm"),
     )
@@ -1716,7 +1718,10 @@ def merge_component(component, cfg):
             grafana_issuer_manual = False
             if isinstance(oidc, dict):
                 oidc = copy.deepcopy(oidc)
-                grafana_issuer_manual = bool(oidc.pop("issuer_manual", False))
+                grafana_issuer_manual = (
+                    bool(oidc.pop("issuer_manual", False))
+                    and preflight_oidc.grafana_oidc_issuer_has_realm(oidc.get("issuer"))
+                )
                 oidc.pop("issuer_derived", None)
                 oidc.pop("keycloak_mode", None)
                 oidc.pop("admin_password", None)
@@ -7327,14 +7332,8 @@ def apply_grafana_oidc_keycloak_connection():
     oidc_cfg["skip_tls_verify"] = settings["skip_tls"]
     if settings["ca_pem"]:
         oidc_cfg["ca_pem"] = settings["ca_pem"]
-    issuer_manual = (
-        ((preflight.get("component_config") or {}).get("grafana") or {}).get("oidc") or {}
-    ).get("issuer_manual") is True or settings["mode"] == "manual"
-    if (
-        settings["mode"] != "manual"
-        and settings["derived_issuer"]
-        and not issuer_manual
-    ):
+    issuer_manual = settings.get("issuer_manual") is True
+    if settings["derived_issuer"] and not issuer_manual:
         oidc_cfg["issuer"] = settings["derived_issuer"]
     elif settings["issuer"]:
         oidc_cfg["issuer"] = settings["issuer"]
@@ -7355,7 +7354,7 @@ def apply_grafana_oidc_keycloak_connection():
     rhbk_vault_path = env_dir / "vault_rhbk.yml"
     rhbk_vars = load_yaml(rhbk_vars_path)
     rhbk_vault = load_yaml(rhbk_vault_path)
-    if settings["mode"] != "manual":
+    if settings["hostname"] or settings["realm"] or settings["mode"] != "manual":
         if settings["hostname"]:
             rhbk_vars["rhbk_hostname"] = settings["hostname"]
             rhbk_vars["ocp_rhbk_hostname"] = settings["hostname"]

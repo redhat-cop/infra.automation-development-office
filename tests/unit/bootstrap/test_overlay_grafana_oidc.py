@@ -138,6 +138,78 @@ def test_grafana_oidc_blank_saved_realm_fails_and_does_not_invent(tmp_path):
     preflight["component_config"]["rhbk"]["realm"] = ""
     result, env_dir = run(tmp_path, preflight, ["grafana"])
     assert result.returncode != 0
-    assert "Grafana OIDC: no Keycloak realm" in result.stderr
+    assert "Grafana OIDC: enter the Keycloak realm" in result.stderr
     assert "rhlab" not in result.stderr.lower()
     assert not (env_dir / "vars_grafana.yml").exists()
+
+
+def test_grafana_oidc_legacy_aliases_and_partial_saved_config(tmp_path):
+    preflight = grafana_only_preflight(aap_enabled=False)
+    preflight["component_config"]["rhbk"] = {
+        "rhbk_hostname": "keycloak.apps.example.test",
+        "rhbk_realm": "demo",
+        "admin_user": "admin",
+        "admin_password": RHBK_PASSWORD,
+    }
+    result, env_dir = run(tmp_path, preflight, ["grafana"])
+    assert result.returncode == 0, result.stderr
+    grafana_vars = load(env_dir, "vars_grafana.yml")
+    assert grafana_vars["oidc"]["issuer"] == "https://keycloak.apps.example.test/realms/demo"
+    assert grafana_vars["oidc"]["hostname"] == "keycloak.apps.example.test"
+    assert grafana_vars["oidc"]["realm"] == "demo"
+
+
+def test_grafana_oidc_live_leftover_issuer_does_not_invent_realm(tmp_path):
+    preflight = grafana_only_preflight(mode="", rhbk=False, skip_tls=True)
+    preflight["openshift"]["apps_domain"] = "apps.ocp-dev.dev.rhlab"
+    preflight["component_config"]["grafana"]["oidc"] = {
+        "enabled": True,
+        "client_id": "grafana",
+        "client_secret": GRAFANA_SECRET,
+        "issuer": "https://keycloak.apps.ocp-dev.dev.rhlab/",
+        "issuer_manual": True,
+        "fetch_secret_from_rhbk": True,
+    }
+    result, env_dir = run(tmp_path, preflight, ["grafana"])
+    assert result.returncode != 0
+    assert "realm" in result.stderr.lower()
+    assert "Dev" not in result.stderr
+    assert not (env_dir / "vars_grafana.yml").exists()
+
+
+def test_grafana_oidc_live_leftover_issuer_uses_saved_rhbk_realm_when_present(tmp_path):
+    preflight = grafana_only_preflight(mode="", rhbk=True, skip_tls=True, aap_enabled=False)
+    preflight["openshift"]["apps_domain"] = "apps.ocp-dev.dev.rhlab"
+    preflight["component_config"]["rhbk"]["hostname"] = "keycloak.apps.ocp-dev.dev.rhlab"
+    preflight["component_config"]["rhbk"]["realm"] = "rhdev"
+    preflight["component_config"]["grafana"]["oidc"] = {
+        "enabled": True,
+        "client_id": "grafana",
+        "client_secret": GRAFANA_SECRET,
+        "issuer": "https://keycloak.apps.ocp-dev.dev.rhlab/",
+        "issuer_manual": True,
+        "fetch_secret_from_rhbk": True,
+    }
+    result, env_dir = run(tmp_path, preflight, ["grafana"])
+    assert result.returncode == 0, result.stderr
+    grafana_vars = load(env_dir, "vars_grafana.yml")
+    assert grafana_vars["oidc"]["issuer"] == (
+        "https://keycloak.apps.ocp-dev.dev.rhlab/realms/rhdev"
+    )
+    assert grafana_vars["oidc"]["realm"] == "rhdev"
+
+
+def test_grafana_oidc_changed_host_does_not_reuse_saved_password(tmp_path):
+    preflight = grafana_only_preflight(aap_enabled=True)
+    preflight["component_config"]["grafana"]["oidc"]["keycloak_url"] = (
+        "https://sso.corp.example.test"
+    )
+    preflight["component_config"]["grafana"]["oidc"]["realm"] = "corp"
+    preflight["component_config"]["grafana"]["oidc"]["admin_user"] = "kcadmin"
+    preflight["component_config"]["grafana"]["oidc"]["admin_password"] = "external-admin"
+    result, env_dir = run(tmp_path, preflight, ["grafana"])
+    assert result.returncode == 0, result.stderr
+    vault = load(env_dir, "vault_rhbk.yml") or {}
+    vault_blob = str(vault)
+    assert "external-admin" in vault_blob
+    assert RHBK_PASSWORD not in vault_blob
