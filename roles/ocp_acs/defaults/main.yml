@@ -3,3 +3,6 @@
 ocp_acs_central_crd_name: centrals.platform.stackrox.io
 ocp_acs_central_api_group: platform.stackrox.io
 ocp_acs_central_api_version: v1alpha1
+# Workload readiness after Central is created.
+ocp_acs_wait_retries: 18
+ocp_acs_wait_delay: 10

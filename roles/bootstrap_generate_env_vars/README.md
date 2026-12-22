@@ -432,11 +432,24 @@ Grafana OIDC ``component_config.grafana.oidc.enabled: false`` is preserved.
 Overlay does not force ``enabled: true``, does not copy that Grafana client
 into ``rhbk_clients``, and does not add the ``grafana_oidc`` job template
 when the flag is explicitly off. Missing ``enabled`` with the Grafana
-``oidc`` option still defaults on. When RHBK is in the run, Grafana OIDC
-inherits hostname and realm from the RHBK component (same Keycloak as
-Client and OpenShift OAuth). Leftover ``oidc.issuer`` values are replaced
-unless ``issuer_manual`` is true. Overlay does not invent ``Dev`` or
+``oidc`` option still defaults on. Grafana OIDC inherits hostname and
+realm from saved RHBK / Keycloak configuration when the Grafana Keycloak
+mode is configured, even if RHBK is not selected for execution. Overlay
+writes supporting ``vars_rhbk.yml`` / ``vault_rhbk.yml`` for the Grafana
+OIDC job and does not add RHBK to the selected component list or create
+Keycloak clients. External Keycloak and manual issuer values are kept.
+Leftover ``oidc.issuer`` values are replaced unless ``issuer_manual`` is
+true. Overlay writes ``oidc.verify_ssl`` / ``oidc.skip_tls_verify`` from
+the Grafana OIDC TLS setting. Overlay does not invent ``Dev`` or
 ``rhlab``. Mapping method is OpenShift-only.
+
+Grafana nested credentials stay in ``vault_grafana.yml``. Overlay vaults
+``oidc.client_secret``, datasource ``bearer_token`` values, SMTP
+password, API key, admin password and Postgres password, including the
+copies under ``component_config.grafana`` and ``components_env.grafana``.
+Plaintext ``vars_grafana.yml`` keeps only ``{{ vault_grafana_* }}``
+references. Keycloak discovery administrator passwords are not written
+to ``vars_grafana.yml``.
 
 Keycloak TLS verification is on in both modes. ``verify_ssl`` is parsed
 strictly: blank or missing means on; ``true`` / ``yes`` / ``on`` / ``1`` verify;

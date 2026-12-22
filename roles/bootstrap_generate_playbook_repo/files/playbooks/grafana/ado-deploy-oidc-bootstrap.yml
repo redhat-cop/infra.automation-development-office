@@ -33,7 +33,7 @@
                 (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                ocp_rhbk_hostname | default('', true)
               )
             )
             | regex_replace('^https?://', '')
@@ -50,7 +50,7 @@
                 (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                ocp_rhbk_hostname | default('', true)
               )
             )
             | regex_replace('^https?://', '')

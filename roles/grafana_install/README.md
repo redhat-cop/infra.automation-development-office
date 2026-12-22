@@ -27,13 +27,19 @@ playbook uninstalls that instance and the operator before it deletes the
 - Namespace, OperatorGroup, and Subscription for the Grafana Operator prepared before
   this role runs when installing from scratch
 
-When `rhbk_hostname` and `rhbk_realm` are set (RHBK is in the run), Grafana
-OIDC uses that Keycloak and ignores leftover `ocp_rhbk_hostname` /
-`ocp_rhbk_realm` from an earlier generate. The play prints the effective
-hostname, realm, and client ID before it contacts Keycloak. Missing hostname,
-realm, or client ID stop the play at that point. Overlay does not invent
-`Dev` or `rhlab` when the RHBK realm is blank. Grafana OIDC without RHBK uses
-the pasted issuer and client secret.
+Grafana OIDC prefers `oidc.hostname` / `oidc.realm` from generate, then
+`rhbk_hostname` and `rhbk_realm`. Saved RHBK configuration may supply those
+values even when RHBK is not selected for the run. Leftover
+`ocp_rhbk_hostname` / `ocp_rhbk_realm` from an earlier generate do not win.
+The play prints the effective hostname, realm, and client ID before it
+contacts Keycloak. Missing hostname, realm, or client ID stop the play at
+that point. Overlay does not invent `Dev` or `rhlab` when the realm is
+blank. Manual Grafana OIDC uses the pasted issuer and client secret. TLS
+verification uses `oidc.verify_ssl` / `oidc.skip_tls_verify`. The OIDC job
+can configure an existing Grafana without reinstalling it.
+`oidc.client_secret` in generated vars is a vault reference
+(`vault_grafana_oidc_client_secret`). The OIDC playbook loads
+`vault_grafana.yml` so the role receives the resolved secret.
 
 ## 📦 Role Variables
 

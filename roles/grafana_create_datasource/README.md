@@ -35,7 +35,7 @@ Automation Development Office.
 | --- | --- |
 | `name` | Grafana datasource name (`Openshift-Prod`, `Openshift-Dev`, …). |
 | `prometheus_url` | Optional absolute Prometheus URL (skips Route discovery). |
-| `bearer_token` | Optional bearer token (skips SA token Secret). |
+| `bearer_token` | Optional bearer token (skips SA token Secret). Generate stores a supplied token as `{{ vault_grafana_ds_<n>_bearer_token }}` in `vault_grafana.yml`. |
 | `bearer_token_secret` | Optional `{name, namespace, key}` to read the token from a Kubernetes Secret. |
 | `prometheus_route_name` / `prometheus_route_namespace` | Route overrides (default `thanos-querier` / `openshift-monitoring`). |
 

@@ -948,6 +948,15 @@ def _blank_default_run(tmp_path, component, rhbk):
     config = {component: dict(DEFAULT_ENABLED[component])}
     if component == "minio" and rhbk is None:
         config["minio"] = dict(MINIO_EXTERNAL_KEYCLOAK)
+    if component == "grafana" and rhbk is None:
+        config["grafana"] = {
+            "oidc": {
+                "enabled": True,
+                "keycloak_mode": "manual",
+                "issuer": "https://sso.corp.example.test/realms/corp",
+                "client_secret": "grafana-external-secret",
+            }
+        }
     return run(
         tmp_path,
         make_preflight(

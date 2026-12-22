@@ -1,0 +1,65 @@
+---
+# yamllint disable rule:line-length
+# After Central is created, poll CR conditions and central-db readiness.
+# Fail immediately on a terminal operator condition. Keep waiting while
+# the operator is still reconciling. Do not change cluster RBAC or
+# bypass RHACS unsafe-RBAC protection.
+# include_tasks cannot use retries/until on this Ansible version, so the
+# wait loops ocp_acs_wait_retries + 1 times, matching the previous until retry count.
+
+- name: Reset Central reconciliation wait facts
+  ansible.builtin.set_fact:
+    ocp_acs_central_db_ready: false
+    ocp_acs_central_terminal_failure: false
+    ocp_acs_central_terminal_message: ""
+    ocp_acs_central_conditions: []
+    ocp_acs_central_progressing: false
+
+- name: Poll Central reconciliation and central-db readiness
+  ansible.builtin.include_tasks: wait-central-db-poll.yml
+  loop: "{{ range(0, (ocp_acs_wait_retries | default(18) | int) + 1) | list }}"
+  loop_control:
+    loop_var: ocp_acs_central_wait_index
+    label: "poll {{ ocp_acs_central_wait_index }}"
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Fail when Central reconciliation or central-db readiness times out
+  ansible.builtin.fail:
+    msg: >-
+      Timed out waiting for central-db to become Ready in namespace
+      '{{ ocp_acs_namespace }}'.
+      central-db Ready: {{ ocp_acs_central_db_ready | default(false) }}.
+      central-db pods found: {{ ocp_acs_central_db_pods.resources | default([]) | length }}.
+      Central Progressing: {{ ocp_acs_central_progressing | default(false) }}.
+      Central conditions: {{ ocp_acs_central_conditions | default([]) }}.
+      If Central is still Progressing, inspect operator logs and pod events.
+      If no central-db pod exists, inspect Central status before retrying.
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Fail early when Central reconciliation is terminal
+  ansible.builtin.fail:
+    msg: >-
+      RHACS Central '{{ ocp_acs_central_name }}' in namespace
+      '{{ ocp_acs_namespace }}' will not deploy.
+      {{ ocp_acs_central_terminal_message | default('Central reported a terminal reconciliation condition.') }}
+      This is an operator security or reconciliation failure, not a missing
+      central-db label. ADO does not change cluster RBAC, disable OLM role
+      aggregation, set IGNORE_UNSAFE_RBAC, or delete Central.
+      If the reason is UnsafeRBAC, see RHSB-2026-022 and KCS 7151037.
+      After a cluster administrator remediates RBAC, the tainted Central CR
+      must be reviewed and recreated from a trusted manifest. Changing RBAC
+      does not clear an existing taint.
+  when: ocp_acs_central_terminal_failure | default(false) | bool
+
+- name: Confirm central-db is Ready after Central reconciliation wait
+  ansible.builtin.assert:
+    that:
+      - ocp_acs_central_db_ready | default(false) | bool
+    fail_msg: >-
+      central-db is not Ready in namespace '{{ ocp_acs_namespace }}' and
+      Central did not report a terminal condition.
+      Central conditions: {{ ocp_acs_central_conditions | default([]) }}.

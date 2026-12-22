@@ -265,6 +265,118 @@ def _grafana_oidc(preflight):
     return oidc if isinstance(oidc, dict) else {}
 
 
+def saved_rhbk_keycloak_configured(preflight):
+    rhbk = component_config(preflight, "rhbk")
+    return bool(
+        first_text(
+            rhbk.get("hostname"),
+            rhbk.get("rhbk_hostname"),
+            rhbk.get("realm"),
+            rhbk.get("rhbk_realm"),
+            rhbk.get("admin_password"),
+        )
+    )
+
+
+def grafana_oidc_mode(preflight):
+    """configured | external | manual. Explicit radio wins.
+
+    Saved RHBK hostname/realm is configuration, not an execution selection.
+    Grafana-only with no saved Keycloak stays manual (pasted issuer).
+    """
+    oidc = _grafana_oidc(preflight)
+    explicit = text(oidc.get("keycloak_mode")).lower()
+    if explicit in ("configured", "external", "manual"):
+        return explicit
+    if saved_rhbk_keycloak_configured(preflight) or rhbk_selected_in_preflight(preflight):
+        return "configured"
+    return "manual"
+
+
+def grafana_oidc_uses_saved_rhbk(preflight, selected=None):
+    if grafana_oidc_mode(preflight) != "configured":
+        return False
+    if selected is not None and not grafana_oidc_requested(preflight, selected):
+        # Overlay may call this with selected components; still require Grafana OIDC
+        # when the option/enabled flag is on.
+        if not grafana_oidc_is_enabled(preflight):
+            return False
+    elif selected is None and not grafana_oidc_is_enabled(preflight):
+        return False
+    return saved_rhbk_keycloak_configured(preflight) or rhbk_selected_in_preflight(preflight)
+
+
+def resolve_grafana_oidc_settings(preflight):
+    """Effective Grafana OIDC Keycloak connection. Does not invent a realm."""
+    oidc = _grafana_oidc(preflight)
+    rhbk = component_config(preflight, "rhbk")
+    apps_domain = text((preflight.get("openshift") or {}).get("apps_domain"))
+    mode = grafana_oidc_mode(preflight)
+    hostname = ""
+    realm = ""
+    admin_user = ""
+    admin_password = ""
+    if mode == "configured":
+        hostname = normalize_host(
+            first_text(
+                rhbk.get("hostname"),
+                rhbk.get("rhbk_hostname"),
+                f"keycloak.{apps_domain}" if apps_domain else "",
+            )
+        )
+        realm = first_text(rhbk.get("realm"), rhbk.get("rhbk_realm"))
+        admin_user = first_text(rhbk.get("admin_user"), "admin" if hostname else "")
+        admin_password = text(rhbk.get("admin_password"))
+    elif mode == "external":
+        hostname = normalize_host(
+            first_text(oidc.get("keycloak_hostname"), oidc.get("keycloak_url"))
+        )
+        realm = text(oidc.get("realm"))
+        admin_user = first_text(oidc.get("admin_user"), "admin")
+        admin_password = text(oidc.get("admin_password"))
+    derived = f"https://{hostname}/realms/{realm}" if hostname and realm else ""
+    issuer_manual = oidc.get("issuer_manual") is True or mode == "manual"
+    issuer = text(oidc.get("issuer")) if issuer_manual else (derived or text(oidc.get("issuer")))
+    skip_raw = oidc.get("skip_tls_verify")
+    if skip_raw is True or skip_raw is False:
+        skip_tls = skip_raw is True
+    elif oidc.get("verify_ssl") is False:
+        skip_tls = True
+    elif oidc.get("verify_ssl") is True:
+        skip_tls = False
+    elif mode == "configured" and rhbk.get("skip_tls_verify") is True:
+        skip_tls = True
+    elif (preflight.get("tls_preferences") or {}).get("default_skip_verify") is True:
+        skip_tls = True
+    elif (preflight.get("openshift") or {}).get("skip_tls_verify") is True:
+        skip_tls = True
+    else:
+        skip_tls = False
+    retrieve = oidc.get("retrieve_client_secret") is True or oidc.get("fetch_secret_from_rhbk") is True
+    secret_manual = (
+        oidc.get("client_secret_manual") is True
+        or mode == "manual"
+        or (not retrieve and bool(text(oidc.get("client_secret"))))
+    )
+    return {
+        "mode": mode,
+        "hostname": hostname,
+        "realm": realm,
+        "admin_user": admin_user,
+        "admin_password": admin_password,
+        "client_id": text(oidc.get("client_id")) or "grafana-client",
+        "client_secret": text(oidc.get("client_secret")),
+        "issuer": issuer,
+        "derived_issuer": derived,
+        "issuer_manual": issuer_manual,
+        "skip_tls": skip_tls,
+        "verify_ssl": not skip_tls,
+        "retrieve_secret": retrieve and not secret_manual,
+        "secret_manual": secret_manual,
+        "ca_pem": first_text(oidc.get("ca_pem"), oidc.get("ca_bundle_pem")),
+    }
+
+
 # Where each component keeps its default OIDC client ID inside
 # ``components_defaults.yml`` (``components_defaults.<component>.<path>``). Only the
 # *location* is declared here; the values are read from that file, which is the one
@@ -1054,42 +1166,83 @@ def validate_rhbk_existing_connection(preflight, selected):
 
 
 def validate_grafana_oidc_settings(preflight, selected):
-    """When Grafana OIDC is on and RHBK is in the run, require that connection.
+    """Grafana OIDC connection. Saved RHBK may be reused without selecting RHBK.
 
-    Grafana-only (no RHBK) uses the pasted issuer and secret. Mapping method is
-    OpenShift-specific and is not applied here.
+    Manual mode uses the pasted issuer and secret. Mapping method is
+    OpenShift-specific and is not applied here. Overlay does not invent a realm.
     """
     if not grafana_oidc_requested(preflight, selected):
         return []
-    if not is_selected(preflight, selected, "rhbk"):
-        return []
-    rhbk = component_config(preflight, "rhbk")
-    apps_domain = text((preflight.get("openshift") or {}).get("apps_domain"))
-    host = normalize_host(
-        first_text(
-            rhbk.get("hostname"),
-            rhbk.get("rhbk_hostname"),
-            f"keycloak.{apps_domain}" if apps_domain else "",
-        )
-    )
-    realm = first_text(rhbk.get("realm"), rhbk.get("rhbk_realm"))
+    settings = resolve_grafana_oidc_settings(preflight)
     errors = []
-    if not host:
+    mode = settings["mode"]
+    if mode == "manual":
+        if not settings["issuer"]:
+            errors.append(
+                _error(
+                    "grafana",
+                    "Grafana",
+                    "missing-issuer",
+                    "Grafana OIDC: paste the OIDC issuer URL, or choose a Keycloak connection.",
+                )
+            )
+        if not settings["client_secret"]:
+            errors.append(
+                _error(
+                    "grafana",
+                    "Grafana",
+                    "missing-client-secret",
+                    "Grafana OIDC: enter the OIDC client secret for manual configuration.",
+                )
+            )
+        return errors
+    if not settings["hostname"]:
         errors.append(
             _error(
                 "grafana",
                 "Grafana",
                 "missing-hostname",
-                "Grafana OIDC: no Keycloak hostname. Set the RHBK hostname.",
+                (
+                    "Grafana OIDC: no Keycloak hostname. Save the RHBK hostname, "
+                    "or choose External Keycloak / Manual OIDC."
+                    if mode == "configured"
+                    else "Grafana OIDC: enter the external Keycloak URL."
+                ),
             )
         )
-    if not realm:
+    if not settings["realm"]:
         errors.append(
             _error(
                 "grafana",
                 "Grafana",
                 "missing-realm",
-                "Grafana OIDC: no Keycloak realm. Set the RHBK realm.",
+                (
+                    "Grafana OIDC: no Keycloak realm. Set the saved RHBK realm."
+                    if mode == "configured"
+                    else "Grafana OIDC: enter the external Keycloak realm."
+                ),
+            )
+        )
+    if settings["secret_manual"] and not settings["client_secret"]:
+        errors.append(
+            _error(
+                "grafana",
+                "Grafana",
+                "missing-client-secret",
+                "Grafana OIDC: enter the client secret, or allow retrieval of the existing secret.",
+            )
+        )
+    if (
+        not settings["secret_manual"]
+        and settings["retrieve_secret"]
+        and not settings["admin_password"]
+    ):
+        errors.append(
+            _error(
+                "grafana",
+                "Grafana",
+                "missing-admin-password",
+                "Grafana OIDC: retrieving the client secret needs the Keycloak administrator password, or enter the secret yourself.",
             )
         )
     return errors

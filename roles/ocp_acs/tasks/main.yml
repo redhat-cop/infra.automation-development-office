@@ -294,26 +294,11 @@
   tags: [acs, rhacs, central]
 
 # ------------------------------------------------------------
-# Wait for central-db then Central
+# Wait for Central reconciliation, then central-db, then Central.
+# Terminal CR conditions fail immediately with the operator message.
 # ------------------------------------------------------------
-- name: Wait for central-db pod to be Ready
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Pod
-    namespace: "{{ ocp_acs_namespace }}"
-    label_selectors:
-      - app=central-db
-  register: ocp_acs_central_db_pods
-  until: >-
-    (ocp_acs_central_db_pods.resources | default([]) | length > 0)
-    and (
-      (ocp_acs_central_db_pods.resources[0].status.conditions | default([])
-        | selectattr('type', 'equalto', 'Ready')
-        | selectattr('status', 'equalto', 'True')
-        | list | length) > 0
-    )
-  retries: "{{ ocp_acs_wait_retries | default(18) | int }}"
-  delay: 10
+- name: Wait for Central reconciliation and central-db
+  ansible.builtin.import_tasks: wait-central-db.yml
   tags: [acs, rhacs, central]
 
 - name: Wait for central deployment to exist

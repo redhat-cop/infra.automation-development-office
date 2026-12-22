@@ -28,6 +28,8 @@ Automation Development Office
 | `operator_install_timeout` | Seconds to wait for the Central CRD and API. Default `900`. |
 | `operator_poll_interval` | Seconds between CRD and API polls. Default `10`. |
 | `operator_namespace` | Namespace used for Subscription / CSV / operator Deployment diagnostics. |
+| `ocp_acs_wait_retries` | Additional polls after the first Central/central-db check. Default `18` (19 attempts). |
+| `ocp_acs_wait_delay` | Seconds between those polls. Default `10`. |
 | `storage` / `storage_class` / `ocp_acs_storage_class` | StorageClass for Central PVCs. When unset, existing claims keep their class. |
 
 ## 🚀 Role Usage
@@ -44,14 +46,15 @@ Wait for the operator first, then install Central:
     - role: infra.automation_development_office.ocp_acs
 ```
 
-The role waits until `centrals.platform.stackrox.io` exists, `Established` is True, `v1alpha1` is served, and `kind: Central` is discoverable. Only then does it create the operand namespace, PVCs, admin secret, and Central CR. Existing PVCs and the admin secret are reused on retry when `ocp_acs_reinstall` is false.
+The role waits until `centrals.platform.stackrox.io` exists, `Established` is True, `v1alpha1` is served, and `kind: Central` is discoverable. Only then does it create the operand namespace, PVCs, admin secret, and Central CR. After the CR exists, the role polls Central status conditions and central-db readiness. `Progressing=True` with reason `Reconciling` is normal. `Tainted=True`, reason `UnsafeRBAC`, or `Irreconcilable=True` fail immediately with the operator message. The role does not change cluster RBAC or bypass RHACS unsafe-RBAC protection. Existing PVCs and the admin secret are reused on retry when `ocp_acs_reinstall` is false.
 
 ## 🧪 Role Molecule Testing
 
-No Molecule scenario is published for this role. Sequencing is covered by unit tests that render the CRD wait expression and by bootstrap generation tests that inspect the ACS playbook.
+No Molecule scenario is published for this role. Sequencing is covered by unit tests that render the CRD wait expression, classify Central conditions, and inspect the generated ACS playbook.
 
 ```bash
 pytest tests/unit/roles/test_ocp_acs_central_crd_wait.py
+pytest tests/unit/roles/test_ocp_acs_central_reconcile_wait.py
 pytest tests/unit/bootstrap/test_acs_operator_readiness_playbook.py
 ```
 

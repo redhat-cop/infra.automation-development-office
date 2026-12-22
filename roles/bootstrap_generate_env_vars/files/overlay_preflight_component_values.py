@@ -907,6 +907,115 @@ def vault_ref(name):
     return QuotedString(jinja_open + " " + name + " " + jinja_close)
 
 
+def grafana_literal_secret(value):
+    """Return a plaintext Grafana secret, or '' when empty or already a vault ref."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if (text.startswith("'") and text.endswith("'")) or (
+        text.startswith('"') and text.endswith('"')
+    ):
+        text = text[1:-1].strip()
+    if not text or "{{" in text or text.startswith("vault_"):
+        return ""
+    return text
+
+
+def route_grafana_nested_secrets(vars_data, vault_data):
+    """Move nested Grafana credentials out of vars_grafana.yml.
+
+    Overlay treats nested dicts such as oidc and datasources as public values,
+    so client secrets and Prometheus bearer tokens were copied into
+    component_config, components_env and top-level aliases. Vault those
+    literals and leave only ``{{ vault_grafana_* }}`` references in vars.
+    """
+    if not isinstance(vars_data, dict) or not isinstance(vault_data, dict):
+        return False
+    changed = False
+
+    def store(vault_key, secret):
+        vault_data[vault_key] = QuotedString(secret)
+        return vault_ref(vault_key)
+
+    def route_field(block, key, vault_key):
+        nonlocal changed
+        if not isinstance(block, dict) or key not in block:
+            return
+        secret = grafana_literal_secret(block.get(key))
+        if not secret:
+            return
+        block[key] = store(vault_key, secret)
+        changed = True
+
+    def route_oidc(block):
+        if not isinstance(block, dict):
+            return
+        if "admin_password" in block:
+            block.pop("admin_password", None)
+            nonlocal changed
+            changed = True
+        route_field(block, "client_secret", "vault_grafana_oidc_client_secret")
+
+    def route_email(block):
+        if not isinstance(block, dict):
+            return
+        route_field(block, "password", "vault_grafana_smtp_password")
+        route_field(block, "smtp_password", "vault_grafana_smtp_password")
+
+    def route_datasources(items):
+        if not isinstance(items, list):
+            return
+        for idx, item in enumerate(items):
+            route_field(item, "bearer_token", f"vault_grafana_ds_{idx}_bearer_token")
+
+    def route_grafana_block(block):
+        if not isinstance(block, dict):
+            return
+        route_oidc(block.get("oidc"))
+        route_email(block.get("email"))
+        route_email(block.get("grafana_email"))
+        route_datasources(block.get("datasources"))
+        route_datasources(block.get("grafana_datasources"))
+        route_field(block, "admin_password", "vault_grafana_admin_password")
+        route_field(block, "api_key", "vault_grafana_api_key")
+        route_field(block, "grafana_api_key", "vault_grafana_api_key")
+        route_field(block, "postgres_password", "vault_grafana_postgres_password")
+        route_field(block, "grafana_postgres_password", "vault_grafana_postgres_password")
+        route_field(block, "grafana_admin_password", "vault_grafana_admin_password")
+        route_field(
+            block, "grafana_install_admin_password", "vault_grafana_admin_password"
+        )
+
+    route_grafana_block(vars_data)
+    route_oidc(vars_data.get("oidc"))
+    route_email(vars_data.get("email"))
+    route_email(vars_data.get("grafana_email"))
+    route_datasources(vars_data.get("datasources"))
+    route_datasources(vars_data.get("grafana_datasources"))
+    component_config = vars_data.get("component_config")
+    if isinstance(component_config, dict):
+        route_grafana_block(component_config.get("grafana"))
+    components_env = vars_data.get("components_env")
+    if isinstance(components_env, dict):
+        route_grafana_block(components_env.get("grafana"))
+    return changed
+
+
+def sanitize_grafana_generated_secret_files():
+    """Re-apply Grafana secret routing after later overlay passes rewrite vars."""
+    vars_path = env_dir / "vars_grafana.yml"
+    vault_path = env_dir / "vault_grafana.yml"
+    if not vars_path.exists():
+        return
+    vars_data = load_yaml(vars_path)
+    vault_data = load_yaml(vault_path)
+    if route_grafana_nested_secrets(vars_data, vault_data):
+        write_yaml(vars_path, vars_data, "0644")
+        write_yaml(vault_path, vault_data, "0600")
+
+
 def playbook_file_ref(filename):
     return (
         jinja_open
@@ -1609,6 +1718,10 @@ def merge_component(component, cfg):
                 oidc = copy.deepcopy(oidc)
                 grafana_issuer_manual = bool(oidc.pop("issuer_manual", False))
                 oidc.pop("issuer_derived", None)
+                oidc.pop("keycloak_mode", None)
+                oidc.pop("admin_password", None)
+                oidc.pop("discovery_fingerprint", None)
+                oidc.pop("discovery_summary", None)
                 vars_data["oidc"] = oidc
                 vars_data["components_env"]["grafana"]["oidc"] = copy.deepcopy(oidc)
             alert_folders = public_values.get("alert_folders")
@@ -1634,7 +1747,7 @@ def merge_component(component, cfg):
             grafana_opts_lower = [str(x).strip().lower() for x in grafana_opts]
             grafana_standalone = "standalone" in grafana_opts_lower
             if (
-                rhbk_selected_in_preflight(preflight)
+                preflight_oidc.grafana_oidc_uses_saved_rhbk(preflight)
                 and not grafana_standalone
                 and "oidc" in grafana_opts_lower
             ):
@@ -1674,7 +1787,7 @@ def merge_component(component, cfg):
                     )
                     vars_data_changed = True
             if (
-                rhbk_selected_in_preflight(preflight)
+                preflight_oidc.grafana_oidc_uses_saved_rhbk(preflight)
                 and not grafana_standalone
                 and "oidc" in grafana_opts_lower
                 and not grafana_issuer_manual
@@ -1691,6 +1804,33 @@ def merge_component(component, cfg):
                         oidc_cfg
                     )
                     vars_data_changed = True
+            grafana_oidc_settings = preflight_oidc.resolve_grafana_oidc_settings(preflight)
+            if (
+                not grafana_standalone
+                and "oidc" in grafana_opts_lower
+                and not preflight_oidc.grafana_oidc_is_explicitly_disabled(preflight)
+            ):
+                oidc_cfg = vars_data.get("oidc")
+                if not isinstance(oidc_cfg, dict):
+                    oidc_cfg = {}
+                if grafana_oidc_settings["hostname"]:
+                    oidc_cfg["hostname"] = grafana_oidc_settings["hostname"]
+                    oidc_cfg["keycloak_hostname"] = grafana_oidc_settings["hostname"]
+                if grafana_oidc_settings["realm"]:
+                    oidc_cfg["realm"] = grafana_oidc_settings["realm"]
+                oidc_cfg["verify_ssl"] = grafana_oidc_settings["verify_ssl"]
+                oidc_cfg["skip_tls_verify"] = grafana_oidc_settings["skip_tls"]
+                if grafana_oidc_settings["ca_pem"]:
+                    oidc_cfg["ca_pem"] = grafana_oidc_settings["ca_pem"]
+                if (
+                    grafana_oidc_settings["mode"] != "manual"
+                    and grafana_oidc_settings["derived_issuer"]
+                    and not grafana_issuer_manual
+                ):
+                    oidc_cfg["issuer"] = grafana_oidc_settings["derived_issuer"]
+                vars_data["oidc"] = copy.deepcopy(oidc_cfg)
+                vars_data["components_env"]["grafana"]["oidc"] = copy.deepcopy(oidc_cfg)
+                vars_data_changed = True
             if "alerts_enabled" in public_values:
                 vars_data["grafana_alerts_enabled"] = as_bool(
                     public_values.get("alerts_enabled"), False)
@@ -1894,6 +2034,9 @@ def merge_component(component, cfg):
             if not grafana_standalone:
                 purge_standalone_install_vars(vars_data, "grafana")
                 vars_data_changed = True
+            if route_grafana_nested_secrets(vars_data, vault_data):
+                vars_data_changed = True
+                vault_data_changed = True
 
         if component == "gitlab":
             gitlab_opts = (
@@ -7148,6 +7291,92 @@ def apply_minio_keycloak_connection():
 
 
 apply_minio_keycloak_connection()
+
+
+def apply_grafana_oidc_keycloak_connection():
+    """Write Grafana OIDC Keycloak connection for the grafana_oidc job.
+
+    Saved RHBK configuration may supply hostname, realm and admin credentials
+    when Grafana OIDC is configured against that Keycloak. This does not add
+    RHBK to the selected component list and does not create Keycloak clients.
+    """
+    grafana_opts = [
+        str(x).strip().lower()
+        for x in ((preflight.get("component_options") or {}).get("grafana") or [])
+    ]
+    if "standalone" in grafana_opts:
+        return
+    if "oidc" not in grafana_opts and not preflight_oidc.grafana_oidc_is_enabled(preflight):
+        return
+    if preflight_oidc.grafana_oidc_is_explicitly_disabled(preflight):
+        return
+    grafana_vars_path = env_dir / "vars_grafana.yml"
+    if not grafana_vars_path.exists():
+        return
+    settings = preflight_oidc.resolve_grafana_oidc_settings(preflight)
+    grafana_vault_path = env_dir / "vault_grafana.yml"
+    grafana_vars = load_yaml(grafana_vars_path)
+    oidc_cfg = grafana_vars.get("oidc") if isinstance(grafana_vars.get("oidc"), dict) else {}
+    oidc_cfg = copy.deepcopy(oidc_cfg)
+    if settings["hostname"]:
+        oidc_cfg["hostname"] = settings["hostname"]
+        oidc_cfg["keycloak_hostname"] = settings["hostname"]
+    if settings["realm"]:
+        oidc_cfg["realm"] = settings["realm"]
+    oidc_cfg["verify_ssl"] = settings["verify_ssl"]
+    oidc_cfg["skip_tls_verify"] = settings["skip_tls"]
+    if settings["ca_pem"]:
+        oidc_cfg["ca_pem"] = settings["ca_pem"]
+    issuer_manual = (
+        ((preflight.get("component_config") or {}).get("grafana") or {}).get("oidc") or {}
+    ).get("issuer_manual") is True or settings["mode"] == "manual"
+    if (
+        settings["mode"] != "manual"
+        and settings["derived_issuer"]
+        and not issuer_manual
+    ):
+        oidc_cfg["issuer"] = settings["derived_issuer"]
+    elif settings["issuer"]:
+        oidc_cfg["issuer"] = settings["issuer"]
+    oidc_cfg.pop("admin_password", None)
+    oidc_cfg.pop("keycloak_mode", None)
+    grafana_vars["oidc"] = oidc_cfg
+    grafana_vars.setdefault("components_env", {}).setdefault("grafana", {})["oidc"] = (
+        copy.deepcopy(oidc_cfg)
+    )
+    write_yaml(grafana_vars_path, grafana_vars, "0644")
+
+    rhbk_in_run = preflight_oidc.rhbk_selected_in_preflight(preflight)
+    if rhbk_in_run:
+        return
+    # grafana_oidc playbook loads vars_rhbk.yml / vault_rhbk.yml even when RHBK
+    # is not selected. Write the supporting connection files. Do not select RHBK.
+    rhbk_vars_path = env_dir / "vars_rhbk.yml"
+    rhbk_vault_path = env_dir / "vault_rhbk.yml"
+    rhbk_vars = load_yaml(rhbk_vars_path)
+    rhbk_vault = load_yaml(rhbk_vault_path)
+    if settings["mode"] != "manual":
+        if settings["hostname"]:
+            rhbk_vars["rhbk_hostname"] = settings["hostname"]
+            rhbk_vars["ocp_rhbk_hostname"] = settings["hostname"]
+        if settings["realm"]:
+            rhbk_vars["rhbk_realm"] = settings["realm"]
+            rhbk_vars["ocp_rhbk_realm"] = settings["realm"]
+        if settings["admin_user"]:
+            rhbk_vars["rhbk_admin_user"] = settings["admin_user"]
+            rhbk_vars["ocp_rhbk_admin_user"] = settings["admin_user"]
+        if settings["admin_password"]:
+            rhbk_vault["vault_rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+            rhbk_vault["rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+            rhbk_vault["ocp_rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+    rhbk_vars["rhbk_skip_tls_verify"] = settings["skip_tls"]
+    rhbk_vars["rhbk_verify_ssl"] = settings["verify_ssl"]
+    write_yaml(rhbk_vars_path, rhbk_vars, "0644")
+    write_yaml(rhbk_vault_path, rhbk_vault, "0600")
+
+
+apply_grafana_oidc_keycloak_connection()
+sanitize_grafana_generated_secret_files()
 
 quay_vars_path = env_dir / "vars_quay.yml"
 if quay_vars_path.exists():
