@@ -1,4 +1,5 @@
 ---
+# yamllint disable rule:line-length
 # ============================================================
 # RHACS / ACS Central install (deterministic admin password)
 # Your operator requires:
@@ -21,6 +22,11 @@
       - ocp_acs_admin_password is set and single-line (plaintext)
       There is no default password. Set it in the bootstrap (preflight
       component_config.acs.admin_password) so it reaches acs_admin_password.
+  tags: [acs, rhacs, central]
+
+# Wait for the Central CRD before any operand namespace, PVC, secret, or CR.
+- name: Wait for RHACS Central CRD and API
+  ansible.builtin.import_tasks: wait-central-crd.yml
   tags: [acs, rhacs, central]
 
 # ------------------------------------------------------------

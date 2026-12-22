@@ -1,3 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later-0
-# ---
-# defaults file for advanced-cluster-management
+---
+# Central CRD / API served by the RHACS operator.
+ocp_acs_central_crd_name: centrals.platform.stackrox.io
+ocp_acs_central_api_group: platform.stackrox.io
+ocp_acs_central_api_version: v1alpha1

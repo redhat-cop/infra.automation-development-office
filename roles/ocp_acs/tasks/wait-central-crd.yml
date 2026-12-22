@@ -1,0 +1,209 @@
+---
+# yamllint disable rule:line-length
+# Wait until the RHACS operator has published a usable Central API.
+# CSV Succeeded is not enough: the CRD can still be missing, not Established,
+# or not yet served. Operand PVCs, secrets, and the Central CR stay uncreated
+# until this wait succeeds. Do not use Jinja namespace() — ACS plays often
+# define a string variable named namespace.
+
+- name: Resolve ACS operator namespace for CRD diagnostics
+  ansible.builtin.set_fact:
+    ocp_acs_operator_wait_namespace: >-
+      {{
+        (
+          operator_namespace
+          | default(operator_subscription_namespace, true)
+          | default('openshift-operators', true)
+        )
+        | string
+        | trim
+      }}
+    ocp_acs_operator_wait_name: >-
+      {{
+        (
+          operator_name
+          | default('rhacs-operator', true)
+        )
+        | string
+        | trim
+      }}
+    ocp_acs_crd_wait_retries: >-
+      {{
+        (
+          (operator_install_timeout | default(900) | int)
+          // (operator_poll_interval | default(10) | int)
+        ) | int
+      }}
+    ocp_acs_crd_wait_delay: "{{ operator_poll_interval | default(10) | int }}"
+  changed_when: false
+
+- name: Wait for RHACS Central CRD to be Established and served
+  block:
+    - name: Wait for RHACS Central CRD to be Established and served
+      kubernetes.core.k8s_info:
+        api_version: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        name: "{{ ocp_acs_central_crd_name | default('centrals.platform.stackrox.io') }}"
+      register: ocp_acs_central_crd
+      until: >-
+        (ocp_acs_central_crd.resources | default([]) | length) > 0
+        and (
+          ocp_acs_central_crd.resources[0].status is defined
+        )
+        and (
+          (
+            ocp_acs_central_crd.resources[0].status.conditions
+            | default([])
+            | selectattr('type', 'defined')
+            | selectattr('type', 'equalto', 'Established')
+            | selectattr('status', 'defined')
+            | selectattr('status', 'equalto', 'True')
+            | list
+            | length
+          ) > 0
+        )
+        and (
+          ocp_acs_central_crd.resources[0].spec is defined
+        )
+        and (
+          (
+            ocp_acs_central_crd.resources[0].spec.versions
+            | default([])
+            | selectattr('name', 'defined')
+            | selectattr(
+                'name',
+                'equalto',
+                ocp_acs_central_api_version | default('v1alpha1')
+              )
+            | selectattr('served', 'defined')
+            | selectattr('served', 'equalto', true)
+            | list
+            | length
+          ) > 0
+        )
+      retries: "{{ ocp_acs_crd_wait_retries | int }}"
+      delay: "{{ ocp_acs_crd_wait_delay | int }}"
+  rescue:
+    - name: Read ACS Subscriptions for CRD wait diagnostics
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: Subscription
+        namespace: "{{ ocp_acs_operator_wait_namespace }}"
+      register: ocp_acs_crd_diag_subs
+      failed_when: false
+
+    - name: Read ACS ClusterServiceVersions for CRD wait diagnostics
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: ClusterServiceVersion
+        namespace: "{{ ocp_acs_operator_wait_namespace }}"
+      register: ocp_acs_crd_diag_csvs
+      failed_when: false
+
+    - name: Read ACS operator Deployments for CRD wait diagnostics
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ ocp_acs_operator_wait_namespace }}"
+      register: ocp_acs_crd_diag_deploys
+      failed_when: false
+
+    - name: Summarize ACS CSV diagnostics
+      ansible.builtin.set_fact:
+        ocp_acs_crd_diag_csv_summary: >-
+          {{
+            ocp_acs_crd_diag_csv_summary | default([])
+            + [
+              (item.metadata.name | default('unknown'))
+              ~ '='
+              ~ (
+                item.status.phase
+                if (item.status is defined and item.status.phase is defined)
+                else 'unknown'
+              )
+            ]
+          }}
+      loop: "{{ ocp_acs_crd_diag_csvs.resources | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.name | default('unknown') }}"
+      when: ocp_acs_operator_wait_name in (item.metadata.name | default(''))
+
+    - name: Summarize ACS Subscription diagnostics
+      ansible.builtin.set_fact:
+        ocp_acs_crd_diag_sub_summary: >-
+          {{
+            ocp_acs_crd_diag_sub_summary | default([])
+            + [
+              (item.metadata.name | default('unknown'))
+              ~ ' pkg=' ~ ((item.spec.name | default('')) if item.spec is defined else '')
+              ~ ' state=' ~ ((item.status.state | default('unknown')) if item.status is defined else 'unknown')
+              ~ ' installed=' ~ ((item.status.installedCSV | default('')) if item.status is defined else '')
+            ]
+          }}
+      loop: "{{ ocp_acs_crd_diag_subs.resources | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.name | default('unknown') }}"
+      when: >-
+        ocp_acs_operator_wait_name in (item.metadata.name | default(''))
+        or ocp_acs_operator_wait_name in ((item.spec.name | default('')) if item.spec is defined else '')
+
+    - name: Summarize ACS operator Deployment diagnostics
+      ansible.builtin.set_fact:
+        ocp_acs_crd_diag_deploy_summary: >-
+          {{
+            ocp_acs_crd_diag_deploy_summary | default([])
+            + [
+              (item.metadata.name | default('unknown'))
+              ~ ' available='
+              ~ (
+                item.status.availableReplicas | default(0)
+                if item.status is defined
+                else 0
+              )
+            ]
+          }}
+      loop: "{{ ocp_acs_crd_diag_deploys.resources | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.name | default('unknown') }}"
+      when: ocp_acs_operator_wait_name in (item.metadata.name | default(''))
+
+    - name: Fail with actionable Central CRD readiness guidance
+      ansible.builtin.fail:
+        msg: >-
+          RHACS Central CRD '{{ ocp_acs_central_crd_name | default('centrals.platform.stackrox.io') }}'
+          is not ready. Need the CRD to exist, Established=True, and
+          {{ ocp_acs_central_api_group | default('platform.stackrox.io') }}/{{ ocp_acs_central_api_version | default('v1alpha1') }}
+          served={{ true }}.
+          CRD present: {{ ((ocp_acs_central_crd | default({})).resources | default([]) | length) > 0 }}.
+          Operator namespace: {{ ocp_acs_operator_wait_namespace }}.
+          Subscriptions: {{ ocp_acs_crd_diag_sub_summary | default([]) }}.
+          CSVs: {{ ocp_acs_crd_diag_csv_summary | default([]) }}.
+          Deployments: {{ ocp_acs_crd_diag_deploy_summary | default([]) }}.
+          Confirm the RHACS Subscription, wait until the CSV is Succeeded,
+          then confirm centrals.platform.stackrox.io is Established before
+          creating Central.
+
+- name: Wait for RHACS Central API discovery
+  block:
+    - name: Wait for RHACS Central API discovery
+      kubernetes.core.k8s_info:
+        api_version: >-
+          {{ ocp_acs_central_api_group | default('platform.stackrox.io') }}/{{ ocp_acs_central_api_version | default('v1alpha1') }}
+        kind: Central
+      register: ocp_acs_central_api
+      failed_when: false
+      until: not (ocp_acs_central_api.failed | default(false) | bool)
+      retries: "{{ ocp_acs_crd_wait_retries | int }}"
+      delay: "{{ ocp_acs_crd_wait_delay | int }}"
+  rescue:
+    - name: Fail with actionable Central API discovery guidance
+      ansible.builtin.fail:
+        msg: >-
+          RHACS Central API
+          {{ ocp_acs_central_api_group | default('platform.stackrox.io') }}/{{ ocp_acs_central_api_version | default('v1alpha1') }}
+          is not discoverable yet.
+          CRD '{{ ocp_acs_central_crd_name | default('centrals.platform.stackrox.io') }}'
+          may be Established while API discovery still lags.
+          Last discovery error: {{ ocp_acs_central_api.msg | default(ocp_acs_central_api.reason | default('unknown')) }}.
+          Retry after the API server serves Central, or check
+          oc api-resources --api-group={{ ocp_acs_central_api_group | default('platform.stackrox.io') }}.
