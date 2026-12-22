@@ -1,0 +1,8 @@
+bugfixes:
+  - >-
+    ocp_oidc_auth - Configure OpenShift OAuth keeps saved in-cluster RHBK TLS,
+    issuer, namespace, Secret name, verification and IdM CA material when RHBK
+    is excluded from the run. That Keycloak is not classified as external merely
+    because Deploy RHBK is unselected. Explicit external Keycloak still never
+    inherits unrelated cluster CA material. Supporting configuration does not
+    authorize RHBK or cert-manager playbooks.

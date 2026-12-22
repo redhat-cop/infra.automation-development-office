@@ -16,6 +16,10 @@ Two OpenShift OIDC modes (``openshift.oauth_rhbk``):
   ignored so they cannot point OAuth at a different Keycloak.
 * Existing / external Keycloak (RHBK not in this run): hostname, realm, client ID,
   admin user and admin password must all be set in ``openshift.oauth_rhbk``.
+  Saved in-cluster RHBK configuration may still supply TLS, issuer and CA
+  settings when the OAuth hostname matches that RHBK host. That supporting
+  configuration does not select RHBK for deployment. An explicitly external
+  Keycloak hostname never inherits cluster CA material.
 
 Neither mode creates or changes a Keycloak client. The ``ocp_oidc_auth`` role only
 reads the client secret; the client must already exist in the realm. Client-only
@@ -163,6 +167,36 @@ def is_selected(preflight, selected, key):
     if key == "rhbk":
         return "rhbk" in selected or rhbk_selected_in_preflight(preflight)
     return key in selected
+
+
+def supporting_incluster_rhbk(preflight, selected):
+    """True when OAuth targets saved in-cluster RHBK that is not in this run.
+
+    Execution exclusion must not classify that Keycloak as external. A leftover
+    RHBK form whose hostname differs from an explicit external OAuth hostname
+    stays ignored. Supporting configuration never selects RHBK for deploy.
+    """
+    if is_selected(preflight, selected, "rhbk"):
+        return False
+    if not openshift_oidc_requested(preflight, selected):
+        return False
+    rhbk = component_config(preflight, "rhbk")
+    if not rhbk:
+        return False
+    apps_domain = text((preflight.get("openshift") or {}).get("apps_domain"))
+    rhbk_host = normalize_host(
+        first_text(
+            rhbk.get("hostname"),
+            rhbk.get("standalone_hostname"),
+            f"keycloak.{apps_domain}" if apps_domain else "",
+        )
+    )
+    oauth_host = normalize_host(oauth_config(preflight).get("keycloak_hostname"))
+    if not rhbk_host:
+        return False
+    if oauth_host and oauth_host != rhbk_host:
+        return False
+    return True
 
 
 def openshift_oidc_requested(preflight, selected):

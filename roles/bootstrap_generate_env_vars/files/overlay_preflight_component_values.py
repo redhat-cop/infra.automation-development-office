@@ -6586,6 +6586,149 @@ if "ldap_auth" in openshift_options:
         write_yaml(ldap_vault_path, ldap_vault, "0600")
 
 
+def pem_looks_like_certificate(value):
+    return "BEGIN CERTIFICATE" in str(value or "")
+
+
+def decode_ca_pem(value):
+    """Return a PEM certificate bundle from raw PEM or base64. Never fetches a handshake."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if pem_looks_like_certificate(text):
+        return text
+    try:
+        decoded = base64.b64decode(text, validate=False).decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return ""
+    decoded = decoded.strip()
+    return decoded if pem_looks_like_certificate(decoded) else ""
+
+
+def first_ca_pem_from_mapping(cfg):
+    if not isinstance(cfg, dict):
+        return ""
+    for key in (
+        "ocp_oidc_auth_ca_pem",
+        "ca_pem",
+        "idm_ca_bundle_pem",
+        "ca_bundle_pem",
+        "idm_ca_bundle_content_base64",
+    ):
+        pem = decode_ca_pem(cfg.get(key))
+        if pem:
+            return pem
+    idm = cfg.get("idm")
+    if isinstance(idm, dict):
+        pem = decode_ca_pem(
+            first_present(idm.get("ca_bundle_pem"), idm.get("idm_ca_bundle_pem"))
+        )
+        if pem:
+            return pem
+    return ""
+
+
+def read_saved_ca_file(path_value):
+    """Read a previously saved CA file path. Does not open a TLS connection."""
+    raw = str(path_value or "").strip()
+    if not raw:
+        return ""
+    candidate = Path(raw)
+    if not candidate.is_file():
+        project_dir = env_dir.parents[2] if len(env_dir.parents) >= 3 else env_dir
+        candidate = project_dir / raw
+    if not candidate.is_file():
+        return ""
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    text = text.strip()
+    return text if pem_looks_like_certificate(text) else ""
+
+
+def write_oauth_ca_pem(rhbk_vars, pem):
+    if not pem:
+        return
+    rhbk_vars["idm_ca_bundle_pem"] = pem
+    idm_block = rhbk_vars.get("idm")
+    idm_block = dict(idm_block) if isinstance(idm_block, dict) else {}
+    idm_block["ca_bundle_pem"] = pem
+    rhbk_vars["idm"] = idm_block
+
+
+def apply_supporting_rhbk_tls_for_oauth(rhbk_vars, rhbk_cfg, oauth_cfg):
+    """Copy saved in-cluster RHBK TLS/CA settings onto vars the OAuth playbook loads."""
+    rhbk_cfg = rhbk_cfg if isinstance(rhbk_cfg, dict) else {}
+    oauth_cfg = oauth_cfg if isinstance(oauth_cfg, dict) else {}
+    tls_mode = str(first_present(rhbk_cfg.get("tls_mode"), "edge")).strip().lower()
+    if tls_mode not in ("edge", "cert_manager", "ingress_copy", "manual"):
+        tls_mode = "edge"
+    use_cm = as_bool(rhbk_cfg.get("cert_manager"), tls_mode == "cert_manager")
+    use_ingress = as_bool(
+        rhbk_cfg.get("ocp_rhbk_use_default_ingress_cert"),
+        tls_mode == "ingress_copy",
+    )
+    if use_cm:
+        tls_mode = "cert_manager"
+        use_ingress = False
+    elif use_ingress:
+        tls_mode = "ingress_copy"
+        use_cm = False
+    rhbk_vars["tls_mode"] = tls_mode
+    rhbk_vars["cert_manager"] = use_cm
+    rhbk_vars["ocp_rhbk_use_default_ingress_cert"] = use_ingress
+    rhbk_vars["ocp_rhbk_http_edge"] = tls_mode == "edge"
+    issuer_kind = first_present(
+        rhbk_cfg.get("ocp_rhbk_issuer_kind"),
+        rhbk_cfg.get("issuer_kind"),
+        "ClusterIssuer" if use_cm else None,
+    )
+    issuer_name = first_present(
+        rhbk_cfg.get("ocp_rhbk_issuer_name"),
+        rhbk_cfg.get("issuer_name"),
+        "idm-acme" if use_cm else None,
+    )
+    if issuer_kind:
+        rhbk_vars["ocp_rhbk_issuer_kind"] = str(issuer_kind)
+    if issuer_name:
+        rhbk_vars["ocp_rhbk_issuer_name"] = str(issuer_name)
+    namespace = first_present(
+        rhbk_cfg.get("namespace"),
+        rhbk_cfg.get("name_space"),
+        rhbk_cfg.get("keycloak_namespace"),
+        "keycloak",
+    )
+    if namespace:
+        rhbk_vars["name_space"] = str(namespace)
+        rhbk_vars["keycloak_namespace"] = str(namespace)
+        rhbk_vars["ocp_oidc_auth_keycloak_namespace"] = str(namespace)
+    tls_secret = first_present(
+        rhbk_cfg.get("ocp_rhbk_tls_secret_name"),
+        rhbk_cfg.get("rhbk_tls_secret_name"),
+        rhbk_cfg.get("tls_secret_name"),
+        rhbk_cfg.get("tls_secret"),
+        "keycloak-tls-secret",
+    )
+    if tls_secret:
+        rhbk_vars["ocp_rhbk_tls_secret_name"] = str(tls_secret)
+        rhbk_vars["rhbk_tls_secret_name"] = str(tls_secret)
+        rhbk_vars["ocp_oidc_auth_keycloak_tls_secret"] = str(tls_secret)
+
+    cm_cfg = (preflight.get("component_config") or {}).get("cert_manager") or {}
+    explicit_pem = first_ca_pem_from_mapping(oauth_cfg)
+    if explicit_pem:
+        rhbk_vars["ocp_oidc_auth_ca_pem"] = explicit_pem
+        write_oauth_ca_pem(rhbk_vars, explicit_pem)
+        return
+    pem = first_ca_pem_from_mapping(rhbk_cfg) or first_ca_pem_from_mapping(cm_cfg)
+    if not pem and isinstance(cm_cfg, dict):
+        pem = read_saved_ca_file(
+            first_present(cm_cfg.get("idm_ca_bundle_file"), cm_cfg.get("ca_bundle_file"))
+        )
+    write_oauth_ca_pem(rhbk_vars, pem)
+
+
 def apply_openshift_oauth_rhbk():
     """Write the vars the existing ``ocp_oidc_auth`` role reads for OpenShift OIDC.
 
@@ -6598,6 +6741,10 @@ def apply_openshift_oauth_rhbk():
     * Existing / external Keycloak (no RHBK in this run): everything the role needs
       comes from ``openshift.oauth_rhbk``; ``vars_rhbk.yml`` / ``vault_rhbk.yml``
       are created because the OpenShift OAuth playbook loads them.
+    * Saved in-cluster RHBK excluded from this run: connection still comes from
+      ``openshift.oauth_rhbk``, but TLS mode, issuer, namespace, Secret name,
+      verification and applicable IdM CA material are copied onto ``vars_rhbk.yml``.
+      That Keycloak is not classified as external. RHBK is not added to the run.
 
     No Keycloak client is created or changed in either mode (the role only reads
     the client secret), so ``rhbk_client`` / ``rhbk_clients`` are not touched.
@@ -6621,7 +6768,10 @@ def apply_openshift_oauth_rhbk():
         preflight, selected_components, rhbk_vars
     )
     oauth_cfg = openshift.get("oauth_rhbk") or {}
-    external = settings["mode"] == "external"
+    supporting_rhbk = preflight_oidc.supporting_incluster_rhbk(
+        preflight, selected_components
+    )
+    external = settings["mode"] == "external" and not supporting_rhbk
     rhbk_vault = load_yaml(rhbk_vault_path)
     vault_changed = False
 
@@ -6688,17 +6838,32 @@ def apply_openshift_oauth_rhbk():
     if "ocp_rhbk_verify_ssl" in own_values:
         rhbk_vars["ocp_rhbk_verify_ssl"] = own_values["ocp_rhbk_verify_ssl"]
     _rhbk_cfg = (preflight.get("component_config") or {}).get("rhbk") or {}
-    if isinstance(_rhbk_cfg, dict) and (
+    _rhbk_in_run = (
         "rhbk" in [str(x).strip().lower() for x in (preflight.get("components") or [])]
         or "rhbk" in [
             str(x).strip().lower()
             for x in ((preflight.get("component_apps") or {}).get("openshift") or [])
         ]
-        or "skip_tls_verify" in _rhbk_cfg
-    ):
+    )
+    if isinstance(_rhbk_cfg, dict) and (_rhbk_in_run or supporting_rhbk):
         _rhbk_skip_tls = as_bool(_rhbk_cfg.get("skip_tls_verify"), False)
         rhbk_vars["rhbk_skip_tls_verify"] = _rhbk_skip_tls
         rhbk_vars["rhbk_verify_ssl"] = not _rhbk_skip_tls
+        if supporting_rhbk and "ocp_rhbk_verify_ssl" not in own_values:
+            rhbk_vars["ocp_rhbk_verify_ssl"] = not _rhbk_skip_tls
+    if supporting_rhbk:
+        apply_supporting_rhbk_tls_for_oauth(rhbk_vars, _rhbk_cfg, oauth_cfg)
+    elif external:
+        # Explicit external Keycloak: honor an explicit CA PEM only. Never copy
+        # cluster / cert-manager / IdM material from an unrelated in-cluster RHBK.
+        for stale_ca in ("idm_ca_bundle_pem",):
+            rhbk_vars.pop(stale_ca, None)
+        idm_block = rhbk_vars.get("idm")
+        if isinstance(idm_block, dict):
+            idm_block.pop("ca_bundle_pem", None)
+        explicit_pem = first_ca_pem_from_mapping(oauth_cfg)
+        if explicit_pem:
+            rhbk_vars["ocp_oidc_auth_ca_pem"] = explicit_pem
     write_yaml(rhbk_vars_path, rhbk_vars, "0644")
 
     for stale_key in (
