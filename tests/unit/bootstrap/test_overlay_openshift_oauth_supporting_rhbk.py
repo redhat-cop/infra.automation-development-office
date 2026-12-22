@@ -145,6 +145,9 @@ def test_saved_incluster_rhbk_excluded_from_run_keeps_tls_and_is_not_external(tm
     assert data["ocp_rhbk_tls_secret_name"] == "keycloak-tls-secret"
     assert data["ocp_rhbk_verify_ssl"] is True
     assert data["rhbk_skip_tls_verify"] is False
+    assert data["ocp_oidc_auth_owns_connection"] is True
+    assert data["ocp_oidc_auth_rhbk_realm"] == "demo"
+    assert data["rhbk_realm"] == "demo"
     assert "rhbk_clients" not in data
     assert "install_rhbk_platform" not in data
     assert load(env_dir, "vars_cert_manager.yml") is None
@@ -236,7 +239,10 @@ def test_explicit_skip_tls_enabled_and_disabled(tmp_path):
         ["openshift"],
     )
     assert skipped.returncode == 0, skipped.stderr
-    assert load(env_skip, "vars_rhbk.yml")["ocp_rhbk_verify_ssl"] is False
+    skipped_vars = load(env_skip, "vars_rhbk.yml")
+    assert skipped_vars["ocp_rhbk_verify_ssl"] is False
+    assert skipped_vars["rhbk_realm"] == "demo"
+    assert skipped_vars["ocp_oidc_auth_owns_connection"] is True
 
     verify_root = tmp_path / "verify"
     verify_root.mkdir()
@@ -292,3 +298,42 @@ def test_rhbk_selected_run_still_inherits_and_is_not_external(tmp_path):
     assert data["openshift_oidc_auth"]["issuer"] == "https://keycloak.apps.example.test/realms/demo"
     assert data["tls_mode"] == "cert_manager"
     assert data["ocp_rhbk_issuer_name"] == "idm-acme"
+    assert "ocp_oidc_auth_owns_connection" not in data
+    assert data["rhbk_realm"] == "demo"
+
+
+def test_focused_oauth_realm_rhdev_is_not_left_for_registry_default(tmp_path):
+    result, env_dir = run(
+        tmp_path,
+        focused_oauth_preflight(
+            rhbk=rhbk_form(realm="rhdev"),
+            oauth={"realm": "rhdev"},
+        ),
+        ["openshift"],
+    )
+    assert result.returncode == 0, result.stderr
+    data = load(env_dir, "vars_rhbk.yml")
+    assert data["ocp_oidc_auth_owns_connection"] is True
+    assert data["ocp_oidc_auth_rhbk_realm"] == "rhdev"
+    assert data["rhbk_realm"] == "rhdev"
+    assert data["ocp_rhbk_realm"] == "rhdev"
+    assert data["rhbk_realm"] != "rhlab"
+
+
+def test_replaced_openshift_token_is_written_to_generated_vault(tmp_path):
+    first = focused_oauth_preflight(rhbk=rhbk_form())
+    first["openshift"]["token"] = "sha256~first-token-aaa"
+    first["openshift"]["api_host"] = "https://api.example.test:6443"
+    result, env_dir = run(tmp_path, first, ["openshift"])
+    assert result.returncode == 0, result.stderr
+    vault = load(env_dir, "vault_openshift.yml")
+    assert vault["token"] == "sha256~first-token-aaa"
+
+    second = focused_oauth_preflight(rhbk=rhbk_form())
+    second["openshift"]["token"] = "sha256~second-token-bbb"
+    second["openshift"]["api_host"] = "https://api.example.test:6443"
+    rerun, env_dir = run(tmp_path, second, ["openshift"])
+    assert rerun.returncode == 0, rerun.stderr
+    vault = load(env_dir, "vault_openshift.yml")
+    assert vault["token"] == "sha256~second-token-bbb"
+    assert vault["token"] != "sha256~first-token-aaa"

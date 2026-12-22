@@ -1,0 +1,97 @@
+---
+# yamllint disable rule:line-length
+# Classify one optional OpenShift lookup used for Keycloak CA discovery.
+# HTTP 401 / 403 stop the play with a credential or permission error.
+# Missing resources and empty CA material stay distinguishable from success.
+# Other lookup failures may fall through to the next discovery path, but they
+# are never treated as a successful retrieval. TLS is never disabled here.
+
+- name: Read the OpenShift discovery lookup outcome
+  ansible.builtin.set_fact:
+    ocp_oidc_auth_discovery_failed: "{{ vars[ocp_oidc_auth_discovery_register].failed | default(false) | bool }}"
+    ocp_oidc_auth_discovery_status: >-
+      {{
+        vars[ocp_oidc_auth_discovery_register].status
+        | default(vars[ocp_oidc_auth_discovery_register].return_code | default(0))
+        | int
+      }}
+    ocp_oidc_auth_discovery_msg: >-
+      {{
+        (
+          (vars[ocp_oidc_auth_discovery_register].msg | default('') | string)
+          ~ ' '
+          ~ (vars[ocp_oidc_auth_discovery_register].exception | default('') | string)
+          ~ ' '
+          ~ (vars[ocp_oidc_auth_discovery_register].reason | default('') | string)
+        )
+      }}
+    ocp_oidc_auth_discovery_resources: "{{ vars[ocp_oidc_auth_discovery_register].resources | default([]) }}"
+  when: vars[ocp_oidc_auth_discovery_register] is defined
+
+- name: Stop when OpenShift rejected the credentials during CA discovery
+  ansible.builtin.fail:
+    msg: >-
+      OpenShift credentials are invalid or expired (HTTP 401) while reading
+      {{ ocp_oidc_auth_discovery_what }}. Refresh the OpenShift API token in
+      Preflight, review and regenerate, then rerun. TLS verification was not
+      disabled. This is an authentication failure, not a missing certificate.
+  when:
+    - vars[ocp_oidc_auth_discovery_register] is defined
+    - ocp_oidc_auth_discovery_failed | bool
+    - >-
+      (ocp_oidc_auth_discovery_status | int == 401)
+      or ('401' in (ocp_oidc_auth_discovery_msg | string))
+      or ('Unauthorized' in (ocp_oidc_auth_discovery_msg | string))
+      or ('invalid bearer token' in (ocp_oidc_auth_discovery_msg | string | lower))
+      or ('token is expired' in (ocp_oidc_auth_discovery_msg | string | lower))
+      or ('token has expired' in (ocp_oidc_auth_discovery_msg | string | lower))
+
+- name: Stop when OpenShift denied permission during CA discovery
+  ansible.builtin.fail:
+    msg: >-
+      OpenShift credentials do not have permission (HTTP 403) to read
+      {{ ocp_oidc_auth_discovery_what }}. Use a token that can read that
+      resource, then review and regenerate. TLS verification was not disabled.
+  when:
+    - vars[ocp_oidc_auth_discovery_register] is defined
+    - ocp_oidc_auth_discovery_failed | bool
+    - >-
+      (ocp_oidc_auth_discovery_status | int == 403)
+      or ('403' in (ocp_oidc_auth_discovery_msg | string))
+      or ('Forbidden' in (ocp_oidc_auth_discovery_msg | string))
+
+- name: Record that an optional CA discovery lookup failed
+  ansible.builtin.debug:
+    msg: >-
+      OpenShift lookup of {{ ocp_oidc_auth_discovery_what }} failed and was
+      not treated as a successful CA retrieval
+      ({{ ocp_oidc_auth_discovery_msg | string | trim | truncate(180, true, '...') }}).
+      Discovery will try the next trust source if one is configured.
+      TLS verification was not disabled.
+  when:
+    - vars[ocp_oidc_auth_discovery_register] is defined
+    - ocp_oidc_auth_discovery_failed | bool
+
+- name: Record that the CA discovery resource was not found
+  ansible.builtin.debug:
+    msg: >-
+      {{ ocp_oidc_auth_discovery_what }} was not found on the cluster.
+      Discovery will try the next trust source if one is configured.
+      TLS verification was not disabled.
+  when:
+    - vars[ocp_oidc_auth_discovery_register] is defined
+    - not (ocp_oidc_auth_discovery_failed | bool)
+    - ocp_oidc_auth_discovery_resources | length == 0
+
+- name: Record that the CA discovery resource had no certificate material
+  ansible.builtin.debug:
+    msg: >-
+      {{ ocp_oidc_auth_discovery_what }} exists but did not provide a usable
+      CA bundle. Discovery will try the next trust source if one is configured.
+      TLS verification was not disabled.
+  when:
+    - vars[ocp_oidc_auth_discovery_register] is defined
+    - not (ocp_oidc_auth_discovery_failed | bool)
+    - ocp_oidc_auth_discovery_resources | length > 0
+    - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
+    - ocp_oidc_auth_discovery_checked_empty | default(false) | bool

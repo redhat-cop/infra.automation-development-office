@@ -55,6 +55,15 @@
   when: (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
   failed_when: false
 
+- name: Classify Keycloak TLS Secret discovery
+  ansible.builtin.include_tasks: classify_openshift_discovery.yml
+  vars:
+    ocp_oidc_auth_discovery_register: ocp_oidc_auth_keycloak_tls_early
+    ocp_oidc_auth_discovery_what: the Keycloak TLS Secret
+  when:
+    - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
+    - ocp_oidc_auth_keycloak_tls_early is defined
+
 - name: Build trust PEM from Keycloak TLS Secret (ca.crt, else tls.crt without leaf)
   when:
     - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
@@ -83,6 +92,17 @@
         ocp_oidc_auth_trust_source: keycloak_tls_secret
       when: (ocp_oidc_auth_secret_trust_pem | default('') | length) > 0
 
+- name: Note an empty Keycloak TLS Secret CA bundle
+  ansible.builtin.include_tasks: classify_openshift_discovery.yml
+  vars:
+    ocp_oidc_auth_discovery_register: ocp_oidc_auth_keycloak_tls_early
+    ocp_oidc_auth_discovery_what: the Keycloak TLS Secret
+    ocp_oidc_auth_discovery_checked_empty: true
+  when:
+    - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
+    - ocp_oidc_auth_keycloak_tls_early is defined
+    - ocp_oidc_auth_keycloak_tls_early.resources | default([]) | length > 0
+
 - name: Read cert-manager ClusterIssuer CA bundle when configured
   kubernetes.core.k8s_info:
     api_version: cert-manager.io/v1
@@ -94,6 +114,15 @@
     - (ocp_rhbk_issuer_name | default(rhbk_issuer_name | default('')) | string | trim | length) > 0
     - (ocp_rhbk_issuer_kind | default(rhbk_issuer_kind | default('ClusterIssuer')) | string) == 'ClusterIssuer'
   failed_when: false
+
+- name: Classify cert-manager ClusterIssuer discovery
+  ansible.builtin.include_tasks: classify_openshift_discovery.yml
+  vars:
+    ocp_oidc_auth_discovery_register: ocp_oidc_auth_clusterissuer_info
+    ocp_oidc_auth_discovery_what: the cert-manager ClusterIssuer
+  when:
+    - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
+    - ocp_oidc_auth_clusterissuer_info is defined
 
 - name: Read cert-manager Issuer CA bundle when configured
   kubernetes.core.k8s_info:
@@ -107,6 +136,15 @@
     - (ocp_rhbk_issuer_name | default(rhbk_issuer_name | default('')) | string | trim | length) > 0
     - (ocp_rhbk_issuer_kind | default(rhbk_issuer_kind | default('ClusterIssuer')) | string) == 'Issuer'
   failed_when: false
+
+- name: Classify cert-manager Issuer discovery
+  ansible.builtin.include_tasks: classify_openshift_discovery.yml
+  vars:
+    ocp_oidc_auth_discovery_register: ocp_oidc_auth_namespaced_issuer_info
+    ocp_oidc_auth_discovery_what: the cert-manager Issuer
+  when:
+    - (ocp_oidc_auth_ca_pem | default('') | string | trim | length) == 0
+    - ocp_oidc_auth_namespaced_issuer_info is defined
 
 - name: Use ACME caBundle from ClusterIssuer
   ansible.builtin.set_fact:
@@ -158,6 +196,13 @@
         name: default-ingress-cert
       register: ocp_oidc_auth_ingress_ca_early
       failed_when: false
+
+    - name: Classify default ingress CA discovery
+      ansible.builtin.include_tasks: classify_openshift_discovery.yml
+      vars:
+        ocp_oidc_auth_discovery_register: ocp_oidc_auth_ingress_ca_early
+        ocp_oidc_auth_discovery_what: the default ingress CA ConfigMap
+      when: ocp_oidc_auth_ingress_ca_early is defined
 
     - name: Set trust PEM from default-ingress-cert
       ansible.builtin.set_fact:

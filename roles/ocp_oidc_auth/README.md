@@ -37,11 +37,20 @@ change redirect URIs on the existing Keycloak client. Register the exact
 callback URI on the external client before login will succeed. Overlay
 writes it as `openshift_oidc_auth.openshift_oauth_redirect_uri`.
 
-When `rhbk_hostname` and `rhbk_realm` are set (RHBK is in the run), this role
-uses those values and ignores leftover `ocp_oidc_auth_rhbk_hostname` /
-`ocp_oidc_auth_rhbk_realm` overrides from an earlier generate. That keeps
-OpenShift OAuth on the same Keycloak the RHBK Client job used. Without RHBK
-vars, the role uses its own `ocp_oidc_auth_rhbk_*` connection settings.
+When RHBK is in the run, this role uses `rhbk_hostname` and `rhbk_realm` and
+ignores leftover `ocp_oidc_auth_rhbk_*` overrides from an earlier generate.
+That keeps OpenShift OAuth on the same Keycloak the RHBK Client job used.
+
+When OpenShift OAuth owns the connection (`ocp_oidc_auth_owns_connection`,
+focused Configure OpenShift or external Keycloak), the explicit
+`ocp_oidc_auth_rhbk_realm` wins over inherited `rhbk_realm` and over the
+framework default `rhlab`. Overlay also writes that realm onto `rhbk_realm`
+so `bootstrap_resolve_component` cannot export `rhlab` over `rhdev`.
+
+Keycloak TLS verification stays on unless `ocp_rhbk_verify_ssl` is an explicit
+false. OpenShift CA discovery that gets HTTP 401 reports invalid or expired
+credentials. HTTP 403 reports insufficient permissions. A missing Secret or
+Issuer is not reported as a successful CA retrieval.
 
 The play prints the effective Keycloak hostname, realm, and client ID before
 it contacts Keycloak. Missing hostname, realm, admin credentials, or client ID

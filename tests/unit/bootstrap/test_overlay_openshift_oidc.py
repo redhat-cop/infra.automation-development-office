@@ -175,6 +175,7 @@ def test_rhbk_selected_inherits_host_realm_and_credentials(tmp_path):
         "ocp_oidc_auth_rhbk_realm",
         "ocp_oidc_auth_rhbk_admin_user",
         "ocp_oidc_auth_rhbk_admin_password",
+        "ocp_oidc_auth_owns_connection",
     ):
         assert key not in data
     assert data["rhbk_hostname"] == "keycloak.apps.example.test"
@@ -275,6 +276,10 @@ def test_external_keycloak_generates_what_the_existing_role_reads(tmp_path):
     data = load(env_dir, "vars_rhbk.yml")
     assert data["ocp_oidc_auth_rhbk_hostname"] == "sso.corp.example.test"
     assert data["ocp_oidc_auth_rhbk_realm"] == "corp"
+    assert data["ocp_oidc_auth_owns_connection"] is True
+    assert data["rhbk_realm"] == "corp"
+    assert data["ocp_rhbk_realm"] == "corp"
+    assert data["rhbk_hostname"] == "sso.corp.example.test"
     assert data["ocp_oidc_auth_rhbk_admin_user"] == "kcadmin"
     assert data["ocp_oidc_auth_rhbk_admin_password"] == (
         "{{ vault_ocp_oidc_auth_rhbk_admin_password }}"

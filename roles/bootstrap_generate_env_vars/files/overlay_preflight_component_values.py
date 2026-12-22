@@ -6845,6 +6845,20 @@ def apply_openshift_oauth_rhbk():
             for x in ((preflight.get("component_apps") or {}).get("openshift") or [])
         ]
     )
+    # Focused / external OAuth owns the Keycloak connection. Write the resolved
+    # realm and hostname onto the RHBK keys too, so bootstrap_resolve_component
+    # cannot export the registry default ``rhlab`` over an explicit OAuth realm.
+    # When RHBK is in this run, leave RHBK's own rhbk_* values alone.
+    if not _rhbk_in_run:
+        rhbk_vars["ocp_oidc_auth_owns_connection"] = True
+        if settings.get("realm"):
+            rhbk_vars["rhbk_realm"] = settings["realm"]
+            rhbk_vars["ocp_rhbk_realm"] = settings["realm"]
+        if settings.get("hostname"):
+            rhbk_vars["rhbk_hostname"] = settings["hostname"]
+            rhbk_vars["ocp_rhbk_hostname"] = settings["hostname"]
+    else:
+        rhbk_vars.pop("ocp_oidc_auth_owns_connection", None)
     if isinstance(_rhbk_cfg, dict) and (_rhbk_in_run or supporting_rhbk):
         _rhbk_skip_tls = as_bool(_rhbk_cfg.get("skip_tls_verify"), False)
         rhbk_vars["rhbk_skip_tls_verify"] = _rhbk_skip_tls
