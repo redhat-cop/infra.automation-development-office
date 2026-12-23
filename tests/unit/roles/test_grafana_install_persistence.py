@@ -12,6 +12,7 @@ OIDC_GROUPS = ROOT / "roles/grafana_install/tasks/ensure-grafana-oidc-groups-sco
 OIDC_BUILD = ROOT / "roles/grafana_install/tasks/build-grafana-oidc-config.yml"
 OIDC_CFG = ROOT / "roles/grafana_install/tasks/configure-grafana-oidc.yml"
 EMAIL_CFG = ROOT / "roles/grafana_install/tasks/configure-grafana-email.yml"
+PATCH = ROOT / "roles/grafana_install/tasks/patch-grafana-cr-config.yml"
 DELETE = ROOT / "roles/grafana_install/tasks/delete-grafana-operator.yml"
 DEFAULTS = ROOT / "roles/grafana_install/defaults/main.yml"
 WAIT = ROOT / "roles/grafana_install/tasks/wait-grafana-api-ready.yml"
@@ -29,24 +30,20 @@ def test_generated_grafana_cr_mounts_pvc_and_omits_ingress_enabled() -> None:
     assert "persistentVolumeClaim:" in text
     assert "grafana_install_cr_mount_pvc_now" in text
     assert "Keep an existing emptyDir Grafana data volume" in text
+    assert "does not migrate emptyDir data" in text
 
 
 def test_persistence_reuses_pvc_and_never_deletes_it() -> None:
     text = PERSIST.read_text(encoding="utf-8")
-    migrate = MIGRATE.read_text(encoding="utf-8")
     assert "grafana-pvc" in text
     assert "/var/lib/grafana" in text
-    assert "never deletes a PVC" in text
+    assert "does not migrate emptyDir data, repair storage, or delete a PVC" in text
     assert "Existing PVC" in text
     assert "will not delete" in text
     assert "ReadWriteOnce" in text
     assert "state: absent" not in text
-    assert "grafana-postgres" in text
     assert "kind: PersistentVolumeClaim" in text
-    assert "state: absent" in migrate
-    assert "kind: Pod" in migrate
-    assert "grafana-ado-migrate" in migrate
-    assert "will not delete the PVC" in migrate or "will not delete" in migrate
+    assert "Files already on the" in text or "contents are preserved" in text
 
 
 def test_existing_healthy_install_skips_remount() -> None:
@@ -56,58 +53,63 @@ def test_existing_healthy_install_skips_remount() -> None:
     assert "grafana_install_persist_live_data_on_pvc" in text
 
 
-def test_emptydir_without_data_remounts_directly() -> None:
-    text = PERSIST.read_text(encoding="utf-8")
-    assert "no" in text and "database or local files to preserve" in text
-    assert "migrate-grafana-emptydir.yml" in text
-    assert "grafana_install_emptydir_has_data" in text
-
-
-def test_emptydir_with_sqlite_migrates_instead_of_failing() -> None:
+def test_fresh_install_mounts_pvc_from_the_start() -> None:
+    install = INSTALL.read_text(encoding="utf-8")
     persist = PERSIST.read_text(encoding="utf-8")
-    migrate = MIGRATE.read_text(encoding="utf-8")
-    assert "GRAFANA_SQLITE_PRESENT" in persist
-    assert "would hide that database" not in persist
-    assert "will not discard it" not in persist
-    assert "copy leftover" not in persist.lower() or "copied first" in persist
-    assert "sqlite3" in migrate
-    assert ".backup" in migrate
-    assert "grafana.db-wal" in migrate
-    assert "PRAGMA integrity_check" in migrate
-    assert "SQLite format 3" in migrate
-    assert ".ado-grafana-migration" in migrate
-    assert "backup_ready" in migrate
-    assert "resume" in migrate.lower() or "resume_ready" in migrate
-    assert "unrelated" in migrate
-    assert "restricted" in migrate.lower() or "runAsNonRoot" in migrate
-    assert "fsGroup:" in migrate
-    assert "grafana_install_migrate_fsgroup" in migrate
-    assert "seccompProfile:" in migrate
-    assert "RuntimeDefault" in migrate
-    assert "Remove a leftover Grafana PVC migration helper before start" in migrate
-    assert "system:openshift:scc:privileged" not in migrate
-    assert "wait-grafana-api-ready.yml" in persist
+    assert "grafana_install_cr_mount_pvc_now" in install
+    assert "Wait until Grafana Deployment mounts grafana-data from the PVC" in persist
+    assert "Fresh installs mount this PVC" in persist
+
+
+def test_existing_populated_pvc_is_reused_not_failed() -> None:
+    persist = PERSIST.read_text(encoding="utf-8")
+    assert "Existing PVC contents are preserved" in persist
+    assert "unrelated" not in persist
+    assert "will not overwrite" not in persist
+    assert "GRAFANA_SQLITE_PRESENT" not in persist
+    assert "kind: Pod" not in persist or "grafana-ado-migrate" not in persist
+
+
+def test_existing_emptydir_is_preserved_without_migration() -> None:
+    persist = PERSIST.read_text(encoding="utf-8")
+    install = INSTALL.read_text(encoding="utf-8")
+    assert "Preserve an existing emptyDir Grafana instance" in persist
+    assert "grafana_install_persist_preserve_emptydir" in persist
+    assert "does not migrate or remount it during normal" in persist
+    assert "migrate-grafana-emptydir.yml" not in persist
+    assert "grafana-ado-migrate" not in persist
+    assert "not (grafana_install_cr_mount_pvc_now" in install
+    assert "grafana_install_cr_mount_pvc_now" in persist
+    assert not MIGRATE.exists()
+
+
+def test_repeated_execution_reuses_existing_storage() -> None:
+    persist = PERSIST.read_text(encoding="utf-8")
+    assert "reuse existing compatible claim" in persist
+    assert "already mounts" in persist
+    assert "Existing PVC contents are preserved" in persist
+
+
+def test_config_restart_does_not_discard_emptydir_data() -> None:
+    patch = PATCH.read_text(encoding="utf-8")
+    assert "grafana_install_config_restart_on_emptydir" in patch
+    assert "left the running pods in place" in patch
+    assert "when: not (grafana_install_config_restart_on_emptydir | default(false) | bool)" in patch
+    assert "wait-grafana-api-ready.yml" in PERSIST.read_text(encoding="utf-8")
     assert WAIT.is_file()
-
-
-def test_restarting_grafana_is_waited_not_failed_immediately() -> None:
-    text = PERSIST.read_text(encoding="utf-8")
-    assert "Wait until Grafana finishes restarting" in text
-    assert "until:" in text
-    assert "no Grafana pod was" not in text
 
 
 def test_default_scc_is_restricted_v2() -> None:
     install = INSTALL.read_text(encoding="utf-8")
     defaults = DEFAULTS.read_text(encoding="utf-8")
-    migrate = MIGRATE.read_text(encoding="utf-8")
+    persist = PERSIST.read_text(encoding="utf-8")
     assert "system:openshift:scc:privileged" not in install
     assert "grafana_install_grant_elevated_scc | default(false) | bool" in install
     assert "grafana_install_grant_elevated_scc: false" in defaults
     assert "restricted-v2" in install
     assert "when: grafana_install_grant_elevated_scc | default(false) | bool" in install
-    assert "runAsNonRoot: true" in migrate
-    assert "system:openshift:scc:privileged" not in migrate
+    assert "system:openshift:scc:privileged" not in persist
+    assert "grafana-ado-migrate" not in defaults
 
 
 def test_oidc_and_email_mount_persistence_before_restart() -> None:

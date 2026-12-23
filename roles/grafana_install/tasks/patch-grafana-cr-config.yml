@@ -40,6 +40,76 @@
       spec:
         config: "{{ grafana_install_config }}"
 
+- name: Read Grafana Deployment before config restart
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: >-
+      {{
+        grafana_install_deployment_name
+        | default('grafana-deployment')
+      }}
+    namespace: "{{ name_space }}"
+  register: grafana_install_config_restart_deploy
+
+- name: Record whether a config restart would discard emptyDir Grafana data
+  vars:
+    grafana_install_config_restart_first: >-
+      {{
+        grafana_install_config_restart_deploy.resources
+        | default([])
+        | first
+        | default({})
+      }}
+    grafana_install_config_restart_volumes: >-
+      {{
+        grafana_install_config_restart_first.spec.template.spec.volumes
+        | default([])
+      }}
+    grafana_install_config_restart_data_volume: >-
+      {{
+        grafana_install_config_restart_volumes
+        | selectattr(
+            'name',
+            'equalto',
+            grafana_install_data_volume_name | default('grafana-data')
+          )
+        | list
+        | first
+        | default({})
+      }}
+  ansible.builtin.set_fact:
+    grafana_install_config_restart_on_emptydir: >-
+      {{
+        (
+          grafana_install_config_restart_deploy.resources
+          | default([])
+          | length
+        ) > 0
+        and (
+          (
+            grafana_install_config_restart_data_volume
+            .persistentVolumeClaim
+            .claimName
+            | default('')
+          )
+          != (grafana_install_data_pvc_name | default('grafana-pvc'))
+        )
+      }}
+  changed_when: false
+
+- name: Keep Grafana pods when a restart would discard emptyDir data
+  ansible.builtin.debug:
+    msg: >-
+      Grafana still stores data on emptyDir at
+      '{{ grafana_install_data_mount_path | default("/var/lib/grafana") }}'.
+      ADO patched the Grafana CR and left the running pods in place so the
+      current database is preserved. A restart would discard that emptyDir
+      data. emptyDir-to-PVC migration is a separate storage operation.
+      PVC '{{ grafana_install_data_pvc_name | default("grafana-pvc") }}'
+      was not deleted.
+  when: grafana_install_config_restart_on_emptydir | default(false) | bool
+
 - name: Delete Grafana pods to pick up config changes
   kubernetes.core.k8s:
     state: absent
@@ -48,6 +118,7 @@
     namespace: "{{ name_space }}"
     label_selectors:
       - app=grafana
+  when: not (grafana_install_config_restart_on_emptydir | default(false) | bool)
 
 - name: Wait for Grafana API after config restart
   ansible.builtin.import_tasks: wait-grafana-api-ready.yml

@@ -39,8 +39,9 @@ that point. Overlay does not invent `Dev` or `rhlab` when the realm is
 blank. Manual Grafana OIDC uses the pasted issuer and client secret. TLS
 verification uses `oidc.verify_ssl` / `oidc.skip_tls_verify`. The OIDC job
 can configure an existing Grafana without reinstalling it. After a CR patch
-the role deletes Grafana pods and waits for `/api/health` before the play
-returns, so a following datasource or dashboard job does not race a restart.
+the role restarts Grafana pods only when the live Deployment already mounts
+`grafana-pvc`, then waits for `/api/health`. An emptyDir instance is left
+running so a config restart does not discard the current database.
 `oidc.client_secret` in generated vars is a vault reference
 (`vault_grafana_oidc_client_secret`). The OIDC playbook loads
 `vault_grafana.yml` so the role receives the resolved secret.
@@ -58,27 +59,24 @@ not authorized.
 Grafana Operator v5.26 creates PVC `grafana-pvc` from
 `spec.persistentVolumeClaim` using `storage_class` and `storage_size`.
 The operator still defaults Deployment volume `grafana-data` to
-`emptyDir`. This role overrides that volume so `grafana-data` uses
+`emptyDir`. Fresh installs override that volume so `grafana-data` uses
 `grafana-pvc` and the Grafana container mounts it at `/var/lib/grafana`.
 SQLite (`grafana.db`) then survives pod replacement, OIDC, SMTP, and
 repeated install. PostgreSQL keeps the database on `grafana-postgres`;
 the Grafana data PVC still holds plugins, sessions, and local files.
-A compatible existing `grafana-pvc` is reused. An incompatible claim
-stops the play. ADO does not delete `grafana-pvc` and does not shrink it.
+A compatible existing `grafana-pvc` is reused, including when the claim
+already contains files. An incompatible claim stops the play. ADO does
+not delete `grafana-pvc`, shrink it, or overwrite its contents.
 Install Grafana reconciles an existing instance: the operator, namespace,
-Grafana CR, PVC, and Route are reused when they already exist. A Grafana
-pod that is restarting is waited on until it is Running.
-When the live Deployment still uses `emptyDir` at `/var/lib/grafana`,
-the role inspects that directory. If there is no data to preserve, it
-remounts the volume onto `grafana-pvc`. If data is present, including
-SQLite `grafana.db` and WAL files, ADO copies a consistent backup onto
-the PVC, verifies the destination, remounts Grafana, waits for
-`/api/health`, and checks the migrated database. The helper pod uses
-the Grafana process UID and the Grafana pod `fsGroup`, with
-restricted-v2 `seccompProfile: RuntimeDefault`. A leftover helper
-from a failed copy is removed before the next attempt. Interrupted
-copies resume from a marker on the PVC. Unrelated PVC contents are
-not overwritten. The existence of SQLite alone is not a failure.
+Grafana CR, PVC, and Route are reused when they already exist.
+Fresh installs mount `grafana-pvc` at `/var/lib/grafana` from the start.
+If the live Deployment already mounts that PVC, storage is left unchanged.
+If the live Deployment still uses `emptyDir`, ADO leaves the running
+instance in place. Normal installation does not inspect, copy, or remount
+emptyDir data. emptyDir-to-PVC migration is a separate storage operation.
+OIDC and SMTP patch the Grafana CR. They restart Grafana pods only when
+the data volume is already the PVC, so an emptyDir database is not
+discarded by a config restart.
 Uninstall removes the Grafana CR owner
 reference from `grafana-pvc` so deleting the CR does not
 garbage-collect the database.
@@ -225,7 +223,6 @@ grafana_install/
 │   ├── build-grafana-oidc-config.yml
 │   ├── install-grafana-operator.yml
 │   ├── ensure-grafana-persistence.yml
-│   ├── migrate-grafana-emptydir.yml
 │   ├── ensure-grafana-oidc-groups-scope.yml
 │   ├── wait-grafana-api-ready.yml
 │   ├── patch-grafana-cr-config.yml

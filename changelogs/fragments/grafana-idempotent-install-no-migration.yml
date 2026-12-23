@@ -1,0 +1,11 @@
+---
+bugfixes:
+  - >-
+    grafana_install - Keep normal Grafana installation idempotent.
+    Existing compatible PVCs are reused even when they already contain
+    files. Fresh installs mount ``grafana-pvc`` at start. An existing
+    Grafana Deployment that still uses ``emptyDir`` is left running.
+    Automatic emptyDir-to-PVC migration is no longer part of install,
+    OIDC, or SMTP. Config restarts run only when Grafana already mounts
+    the PVC, so an emptyDir database is preserved. The PVC is never
+    deleted.

@@ -48,8 +48,6 @@ grafana_install_data_volume_name: grafana-data
 grafana_install_data_mount_path: /var/lib/grafana
 grafana_install_persistence_retries: 60
 grafana_install_persistence_delay: 5
-grafana_install_migrate_local_archive: /tmp/ado-grafana-emptydir-data.tgz
-grafana_install_migrate_helper_name: grafana-ado-migrate
 # Supported OpenShift Grafana uses restricted-v2. Set true only when a PVC
 # permission failure requires anyuid. privileged SCC is never granted.
 grafana_install_grant_elevated_scc: false

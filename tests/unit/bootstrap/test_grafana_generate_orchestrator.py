@@ -265,16 +265,13 @@ def test_without_aap_generation_includes_orchestrator(
     persist = (
         ROOT / "roles/grafana_install/tasks/ensure-grafana-persistence.yml"
     ).read_text(encoding="utf-8")
-    migrate = (
-        ROOT / "roles/grafana_install/tasks/migrate-grafana-emptydir.yml"
-    ).read_text(encoding="utf-8")
     install_pb = (repo / INSTALL).read_text(encoding="utf-8")
     assert "grafana_install" in install_pb
-    assert "migrate-grafana-emptydir.yml" in persist
+    assert "migrate-grafana-emptydir.yml" not in persist
     assert "already mounts" in persist
-    assert "GRAFANA_SQLITE_PRESENT" in persist
+    assert "Existing PVC contents are preserved" in persist
+    assert "Preserve an existing emptyDir Grafana instance" in persist
     assert "would hide that database" not in persist
-    assert "backup_ready" in migrate
     vars_path = repo / "group_vars" / "all" / "gen_test" / "vars_grafana.yml"
     selected = yaml.safe_load(vars_path.read_text(encoding="utf-8")).get(
         "grafana_selected_options"
@@ -299,7 +296,8 @@ def test_using_aap_generation_keeps_child_job_templates(tmp_path: Path) -> None:
     persist = (
         ROOT / "roles/grafana_install/tasks/ensure-grafana-persistence.yml"
     ).read_text(encoding="utf-8")
-    assert "migrate-grafana-emptydir.yml" in persist
+    assert "migrate-grafana-emptydir.yml" not in persist
+    assert "Preserve an existing emptyDir Grafana instance" in persist
     jt_dir = repo / "configs" / "job_templates"
     assert jt_dir.is_dir()
     jt_names = {path.name for path in jt_dir.glob("*grafana*")}

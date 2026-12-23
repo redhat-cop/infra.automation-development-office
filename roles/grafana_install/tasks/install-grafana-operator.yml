@@ -315,14 +315,15 @@
       }}
   changed_when: false
 
-- name: Keep an existing emptyDir Grafana data volume until persistence inspects it
+- name: Keep an existing emptyDir Grafana data volume during install
   ansible.builtin.debug:
     msg: >-
       Existing Grafana Deployment uses volume
       '{{ grafana_install_data_volume_name | default("grafana-data") }}'
       without PVC '{{ grafana_install_data_pvc_name | default("grafana-pvc") }}'.
-      CR apply will not remount that volume yet. Persistence inspects
-      emptyDir data, copies it onto the PVC when present, then remounts.
+      CR apply will not remount that volume. ADO leaves the running
+      instance in place and does not migrate emptyDir data during normal
+      installation. Existing PVC contents are preserved.
   when:
     - grafana_install_precreate_deploy_exists | default(false) | bool
     - not (grafana_install_cr_mount_pvc_now | default(false) | bool)

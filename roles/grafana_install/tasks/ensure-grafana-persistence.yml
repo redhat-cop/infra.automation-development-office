@@ -1,14 +1,10 @@
 ---
 # yamllint disable rule:line-length
-# Mount the operator PVC grafana-pvc as volume grafana-data at /var/lib/grafana.
-# Grafana Operator v5 creates grafana-pvc from spec.persistentVolumeClaim, but
-# still defaults grafana-data to emptyDir unless the Grafana CR overrides that
-# volume. SQLite lives in /var/lib/grafana/grafana.db. PostgreSQL keeps the
-# database on grafana-postgres; Grafana still needs this data directory for
-# plugins, sessions, and local files.
-# Existing installs are reconciled: reuse a compatible PVC, remount emptyDir,
-# and copy leftover emptyDir data onto the PVC before switching the mount.
-# This task never deletes a PVC.
+# Discover, reuse, and configure Grafana persistent storage.
+# Fresh installs mount PVC grafana-pvc at /var/lib/grafana from the start.
+# An existing compatible PVC is reused, including when it already holds data.
+# An existing Grafana Deployment that still uses emptyDir is left running.
+# This task does not migrate emptyDir data, repair storage, or delete a PVC.
 
 - name: Resolve Grafana persistent storage class and size
   ansible.builtin.set_fact:
@@ -95,8 +91,9 @@
       Requested class='{{ grafana_install_storage_class }}'
       size='{{ grafana_install_storage_size }}' accessModes=['ReadWriteOnce'].
       ADO will reuse a compatible Bound or Pending PVC. It will not delete
-      the PVC, change its storage class, or shrink it. Fix the existing
-      claim or choose the matching storage class. Nothing was deleted.
+      the PVC, change its storage class, or shrink it. Files already on the
+      claim are preserved. Fix the existing claim or choose the matching
+      storage class. Nothing was deleted.
   when:
     - grafana_install_data_pvc_exists | bool
     - >-
@@ -144,9 +141,9 @@
       Volume '{{ grafana_install_data_volume_name }}' mounts at
       '{{ grafana_install_data_mount_path }}'.
       Database backend '{{ grafana_install_db_type | default(grafana_database_type | default("sqlite")) }}'.
-      SQLite files stay on this PVC. PostgreSQL uses a separate database PVC
-      when that backend is selected. An emptyDir Grafana data volume is
-      remounted onto this PVC. Existing emptyDir files are copied first.
+      Existing PVC contents are preserved. Fresh installs mount this PVC
+      at start. An existing Grafana Deployment that still uses emptyDir
+      is left running.
 
 - name: Read Grafana CR before persistence volume patch
   kubernetes.core.k8s_info:
@@ -175,9 +172,6 @@
     grafana_install_persist_ingress: "{{ grafana_install_persist_spec.ingress | default({}) }}"
   ansible.builtin.set_fact:
     grafana_install_persist_volumes: "{{ grafana_install_persist_pod_spec.volumes | default([]) }}"
-    grafana_install_persist_has_deployment: "{{ grafana_install_persist_spec.deployment is defined }}"
-    grafana_install_persist_has_template: "{{ grafana_install_persist_deployment.template is defined }}"
-    grafana_install_persist_has_pod_spec: "{{ grafana_install_persist_template.spec is defined }}"
     grafana_install_persist_ingress_has_enabled: "{{ grafana_install_persist_ingress.enabled is defined }}"
   when: (grafana_install_persist_cr.resources | default([]) | length) > 0
   changed_when: false
@@ -193,6 +187,70 @@
         path: /spec/ingress/enabled
   when: grafana_install_persist_ingress_has_enabled | default(false) | bool
 
+- name: Read Grafana Deployment before storage reconcile
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ grafana_install_deployment_name | default('grafana-deployment') }}"
+    namespace: "{{ name_space }}"
+  register: grafana_install_persist_live_deploy
+
+- name: Record whether the live Grafana Deployment already uses the PVC
+  vars:
+    grafana_install_persist_live_first: "{{ grafana_install_persist_live_deploy.resources | default([]) | first | default({}) }}"
+    grafana_install_persist_live_spec: "{{ grafana_install_persist_live_first.spec | default({}) }}"
+    grafana_install_persist_live_template: "{{ grafana_install_persist_live_spec.template | default({}) }}"
+    grafana_install_persist_live_pod: "{{ grafana_install_persist_live_template.spec | default({}) }}"
+    grafana_install_persist_live_volumes: "{{ grafana_install_persist_live_pod.volumes | default([]) }}"
+    grafana_install_persist_live_data_volume: >-
+      {{
+        grafana_install_persist_live_volumes
+        | selectattr('name', 'equalto', grafana_install_data_volume_name)
+        | list
+        | first
+        | default({})
+      }}
+  ansible.builtin.set_fact:
+    grafana_install_persist_live_deploy_exists: >-
+      {{ (grafana_install_persist_live_deploy.resources | default([]) | length) > 0 }}
+    grafana_install_persist_live_data_on_pvc: >-
+      {{
+        (grafana_install_persist_live_data_volume.persistentVolumeClaim.claimName | default(''))
+        == grafana_install_data_pvc_name
+      }}
+    grafana_install_persist_preserve_emptydir: >-
+      {{
+        (grafana_install_persist_live_deploy.resources | default([]) | length) > 0
+        and (
+          (grafana_install_persist_live_data_volume.persistentVolumeClaim.claimName | default(''))
+          != grafana_install_data_pvc_name
+        )
+        and not (grafana_install_cr_mount_pvc_now | default(false) | bool)
+      }}
+  changed_when: false
+
+- name: Report Grafana already using persistent storage
+  ansible.builtin.debug:
+    msg: >-
+      Grafana Deployment '{{ grafana_install_deployment_name | default("grafana-deployment") }}'
+      already mounts '{{ grafana_install_data_volume_name }}' from PVC
+      '{{ grafana_install_data_pvc_name }}'. No storage remount is required.
+      Existing PVC data is preserved.
+  when:
+    - grafana_install_persist_live_deploy_exists | default(false) | bool
+    - grafana_install_persist_live_data_on_pvc | default(false) | bool
+
+- name: Preserve an existing emptyDir Grafana instance
+  ansible.builtin.debug:
+    msg: >-
+      Existing Grafana Deployment still uses emptyDir at
+      '{{ grafana_install_data_mount_path }}'. ADO leaves that running
+      instance in place and does not migrate or remount it during normal
+      installation. PVC '{{ grafana_install_data_pvc_name }}' is reused
+      and its contents are preserved. emptyDir-to-PVC data migration is
+      a separate storage operation.
+  when: grafana_install_persist_preserve_emptydir | default(false) | bool
+
 - name: Ensure Grafana CR has a volumes list before data PVC volume
   kubernetes.core.k8s_json_patch:
     api_version: grafana.integreatly.org/v1beta1
@@ -204,6 +262,7 @@
         path: /spec/deployment/spec/template/spec/volumes
         value: []
   when:
+    - not (grafana_install_persist_preserve_emptydir | default(false) | bool)
     - grafana_install_persist_volumes is defined
     - grafana_install_persist_volumes | length == 0
 
@@ -213,6 +272,7 @@
   ansible.builtin.set_fact:
     grafana_install_persist_data_volume_index: "{{ grafana_install_persist_volume_names.index(grafana_install_data_volume_name) }}"
   when:
+    - not (grafana_install_persist_preserve_emptydir | default(false) | bool)
     - grafana_install_persist_volumes is defined
     - grafana_install_data_volume_name in (grafana_install_persist_volumes | map(attribute='name') | list)
 
@@ -233,208 +293,10 @@
           | default('')
         ) == grafana_install_data_pvc_name
       }}
-  when: grafana_install_persist_volumes is defined
+  when:
+    - not (grafana_install_persist_preserve_emptydir | default(false) | bool)
+    - grafana_install_persist_volumes is defined
   changed_when: false
-
-- name: Read Grafana Deployment before emptyDir remount
-  kubernetes.core.k8s_info:
-    api_version: apps/v1
-    kind: Deployment
-    name: "{{ grafana_install_deployment_name | default('grafana-deployment') }}"
-    namespace: "{{ name_space }}"
-  register: grafana_install_persist_live_deploy
-
-- name: Record whether the live Grafana Deployment still uses emptyDir
-  vars:
-    grafana_install_persist_live_first: "{{ grafana_install_persist_live_deploy.resources | default([]) | first | default({}) }}"
-    grafana_install_persist_live_spec: "{{ grafana_install_persist_live_first.spec | default({}) }}"
-    grafana_install_persist_live_template: "{{ grafana_install_persist_live_spec.template | default({}) }}"
-    grafana_install_persist_live_pod: "{{ grafana_install_persist_live_template.spec | default({}) }}"
-    grafana_install_persist_live_volumes: "{{ grafana_install_persist_live_pod.volumes | default([]) }}"
-    grafana_install_persist_live_data_volume: >-
-      {{
-        grafana_install_persist_live_volumes
-        | selectattr('name', 'equalto', grafana_install_data_volume_name)
-        | list
-        | first
-        | default({})
-      }}
-    grafana_install_persist_live_selector: "{{ grafana_install_persist_live_spec.selector.matchLabels | default({}) }}"
-    grafana_install_persist_live_containers: "{{ grafana_install_persist_live_pod.containers | default([]) }}"
-    grafana_install_persist_live_grafana_container: >-
-      {{
-        grafana_install_persist_live_containers
-        | selectattr('name', 'equalto', 'grafana')
-        | list
-        | first
-        | default({})
-      }}
-  ansible.builtin.set_fact:
-    grafana_install_persist_live_deploy_exists: >-
-      {{ (grafana_install_persist_live_deploy.resources | default([]) | length) > 0 }}
-    grafana_install_persist_live_data_on_pvc: >-
-      {{
-        (grafana_install_persist_live_data_volume.persistentVolumeClaim.claimName | default(''))
-        == grafana_install_data_pvc_name
-      }}
-    grafana_install_persist_live_label_selectors: >-
-      {%- set ns = [] -%}
-      {%- for item in grafana_install_persist_live_selector | dict2items -%}
-      {%-   set _ = ns.append(item.key ~ '=' ~ item.value) -%}
-      {%- endfor -%}
-      {{ ns if (ns | length) > 0 else ['app=grafana'] }}
-    grafana_install_emptydir_image: >-
-      {{ grafana_install_persist_live_grafana_container.image | default('') }}
-  changed_when: false
-
-- name: Report Grafana already using persistent storage
-  ansible.builtin.debug:
-    msg: >-
-      Grafana Deployment '{{ grafana_install_deployment_name | default("grafana-deployment") }}'
-      already mounts '{{ grafana_install_data_volume_name }}' from PVC
-      '{{ grafana_install_data_pvc_name }}'. No storage remount is required.
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - grafana_install_persist_live_data_on_pvc | default(false) | bool
-
-- name: Wait until Grafana finishes restarting so emptyDir data can be inspected
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Pod
-    namespace: "{{ name_space }}"
-    label_selectors: "{{ grafana_install_persist_live_label_selectors | default(['app=grafana']) }}"
-  register: grafana_install_persist_emptydir_pods
-  until:
-    - grafana_install_persist_emptydir_pods is not skipped
-    - >-
-      (
-        grafana_install_persist_emptydir_pods.resources
-        | default([])
-        | selectattr('status.phase', 'equalto', 'Running')
-        | list
-        | length
-      ) > 0
-  retries: "{{ grafana_install_persistence_retries | default(60) | int }}"
-  delay: "{{ grafana_install_persistence_delay | default(5) | int }}"
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-
-- name: Fail when emptyDir Grafana never became ready to inspect
-  ansible.builtin.fail:
-    msg: >-
-      Grafana Deployment '{{ grafana_install_deployment_name | default("grafana-deployment") }}'
-      in namespace '{{ name_space }}' still uses emptyDir at
-      '{{ grafana_install_data_mount_path }}', and no Grafana pod became
-      Running in time to inspect /var/lib/grafana. ADO did not remount
-      or discard data. Fix the Grafana pod, then rerun Install Grafana.
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-    - grafana_install_persist_emptydir_pods is not skipped
-    - >-
-      (
-        grafana_install_persist_emptydir_pods.resources
-        | default([])
-        | selectattr('status.phase', 'equalto', 'Running')
-        | list
-        | length
-      ) == 0
-
-- name: Record the Running Grafana pod used for emptyDir inspect
-  ansible.builtin.set_fact:
-    grafana_install_emptydir_pod: >-
-      {{
-        (
-          grafana_install_persist_emptydir_pods.resources
-          | default([])
-          | selectattr('status.phase', 'equalto', 'Running')
-          | map(attribute='metadata.name')
-          | list
-          | first
-        )
-      }}
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-    - grafana_install_persist_emptydir_pods is not skipped
-  changed_when: false
-
-- name: Inspect emptyDir Grafana data before remount
-  kubernetes.core.k8s_exec:
-    namespace: "{{ name_space }}"
-    pod: "{{ grafana_install_emptydir_pod }}"
-    container: grafana
-    command: >-
-      sh -c 'found=0;
-      if [ -d /var/lib/grafana ]; then
-        for f in /var/lib/grafana/grafana.db /var/lib/grafana/grafana.db-wal /var/lib/grafana/grafana.db-shm;
-        do if [ -e "$f" ] && [ -s "$f" ]; then found=1; fi; done;
-        extra=$(find /var/lib/grafana -mindepth 1 -maxdepth 1 ! -name lost+found | wc -l);
-        echo GRAFANA_DATA_ENTRIES=$extra;
-      else
-        echo GRAFANA_DATA_ENTRIES=0;
-      fi;
-      if [ "$found" = 1 ]; then echo GRAFANA_SQLITE_PRESENT; else echo GRAFANA_SQLITE_ABSENT; fi'
-  register: grafana_install_persist_emptydir_inspect
-  failed_when: false
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-    - grafana_install_emptydir_pod is defined
-
-- name: Fail when emptyDir inspection could not confirm Grafana data state
-  ansible.builtin.fail:
-    msg: >-
-      Grafana still uses emptyDir at '{{ grafana_install_data_mount_path }}',
-      and ADO could not inspect /var/lib/grafana inside the Grafana pod.
-      Remounting onto PVC '{{ grafana_install_data_pvc_name }}' could hide
-      existing data. Confirm the Grafana pod is Running, then rerun.
-      Nothing was remounted, deleted, or overwritten.
-  when:
-    - grafana_install_persist_emptydir_inspect is not skipped
-    - "'GRAFANA_SQLITE_' not in (grafana_install_persist_emptydir_inspect.stdout | default(''))"
-
-- name: Decide whether emptyDir Grafana data must be copied before remount
-  ansible.builtin.set_fact:
-    grafana_install_emptydir_has_data: >-
-      {{
-        grafana_install_persist_emptydir_inspect is not skipped
-        and (
-          'GRAFANA_SQLITE_PRESENT' in (grafana_install_persist_emptydir_inspect.stdout | default(''))
-          or (
-            (
-              grafana_install_persist_emptydir_inspect.stdout
-              | default('')
-              | regex_findall('GRAFANA_DATA_ENTRIES=([0-9]+)')
-              | first
-              | default('0')
-              | int
-            ) > 0
-          )
-        )
-      }}
-  when:
-    - grafana_install_persist_emptydir_inspect is not skipped
-  changed_when: false
-
-- name: Copy emptyDir Grafana data onto the PVC before remount
-  ansible.builtin.import_tasks: migrate-grafana-emptydir.yml
-  when:
-    - grafana_install_emptydir_has_data | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-
-- name: Report emptyDir Grafana remount with no data to preserve
-  ansible.builtin.debug:
-    msg: >-
-      Grafana emptyDir at '{{ grafana_install_data_mount_path }}' has no
-      database or local files to preserve. ADO will remount volume
-      '{{ grafana_install_data_volume_name }}' onto PVC
-      '{{ grafana_install_data_pvc_name }}'.
-  when:
-    - grafana_install_persist_live_deploy_exists | default(false) | bool
-    - not (grafana_install_persist_live_data_on_pvc | default(false) | bool)
-    - not (grafana_install_emptydir_has_data | default(false) | bool)
 
 - name: Replace Grafana CR grafana-data volume with the persistent claim
   kubernetes.core.k8s_json_patch:
@@ -452,6 +314,7 @@
           persistentVolumeClaim:
             claimName: "{{ grafana_install_data_pvc_name }}"
   when:
+    - not (grafana_install_persist_preserve_emptydir | default(false) | bool)
     - grafana_install_persist_data_volume_index is defined
     - not (grafana_install_persist_data_volume_mounted | default(false) | bool)
 
@@ -469,10 +332,11 @@
           persistentVolumeClaim:
             claimName: "{{ grafana_install_data_pvc_name }}"
   when:
+    - not (grafana_install_persist_preserve_emptydir | default(false) | bool)
     - grafana_install_persist_volumes is defined
     - grafana_install_persist_data_volume_index is not defined
 
-- name: Set Grafana CR Recreate strategy for ReadWriteOnce persistence
+- name: Set Grafana CR storage class, size, and Recreate strategy
   kubernetes.core.k8s:
     merge_type: merge
     definition:
@@ -525,6 +389,7 @@
     - grafana_install_persist_deploy_data_claim.claimName | default('') == grafana_install_data_pvc_name
   retries: "{{ grafana_install_persistence_retries | default(60) | int }}"
   delay: "{{ grafana_install_persistence_delay | default(5) | int }}"
+  when: not (grafana_install_persist_preserve_emptydir | default(false) | bool)
 
 - name: Confirm Grafana container mounts the data volume at /var/lib/grafana
   vars:
@@ -557,60 +422,7 @@
       does not mount '{{ grafana_install_data_volume_name }}' at
       '{{ grafana_install_data_mount_path }}'. Persistent storage is not
       in use. Nothing else was changed.
+  when: not (grafana_install_persist_preserve_emptydir | default(false) | bool)
 
 - name: Wait for Grafana API after persistent storage reconcile
   ansible.builtin.import_tasks: wait-grafana-api-ready.yml
-
-- name: Verify migrated Grafana database after remount
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Pod
-    namespace: "{{ name_space }}"
-    label_selectors: "{{ grafana_install_persist_live_label_selectors | default(['app=grafana']) }}"
-  register: grafana_install_persist_verify_pods
-  when: grafana_install_emptydir_has_data | default(false) | bool
-
-- name: Check SQLite on the remounted Grafana PVC
-  kubernetes.core.k8s_exec:
-    namespace: "{{ name_space }}"
-    pod: "{{ item.metadata.name }}"
-    container: grafana
-    command: >-
-      sh -c 'if [ -f /var/lib/grafana/grafana.db ]; then
-        header=$(dd if=/var/lib/grafana/grafana.db bs=16 count=1 2>/dev/null);
-        echo "$header" | grep -q "SQLite format 3" && echo GRAFANA_PVC_DB_OK || echo GRAFANA_PVC_DB_BAD;
-      else
-        echo GRAFANA_PVC_DB_ABSENT;
-      fi'
-  loop: >-
-    {{
-      grafana_install_persist_verify_pods.resources
-      | default([])
-      | selectattr('status.phase', 'equalto', 'Running')
-      | list
-    }}
-  loop_control:
-    label: "{{ item.metadata.name }}"
-  register: grafana_install_persist_verify_db
-  when:
-    - grafana_install_emptydir_has_data | default(false) | bool
-    - grafana_install_persist_verify_pods is not skipped
-    - "'GRAFANA_SQLITE_PRESENT' in (grafana_install_persist_emptydir_inspect.stdout | default(''))"
-
-- name: Fail when remounted Grafana did not keep the migrated SQLite database
-  ansible.builtin.fail:
-    msg: >-
-      Grafana was remounted onto PVC '{{ grafana_install_data_pvc_name }}',
-      but the migrated SQLite database was not readable afterwards. The PVC
-      was not deleted. Rerun Install Grafana to resume verification.
-  when:
-    - grafana_install_persist_verify_db is not skipped
-    - grafana_install_persist_verify_db.results is defined
-    - >-
-      (
-        grafana_install_persist_verify_db.results
-        | default([])
-        | selectattr('stdout', 'search', 'GRAFANA_PVC_DB_OK')
-        | list
-        | length
-      ) == 0
