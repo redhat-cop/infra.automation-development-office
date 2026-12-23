@@ -69,5 +69,8 @@
             if ((rhbk_realm | default('', true) | string | trim | length) > 0)
             else (ocp_rhbk_realm | default('', true) | string | trim)
           }}
+    - name: ADO | Keep Grafana OIDC configure-only (do not inherit install scope)  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        grafana_install_scope: oidc
   roles:
     - role: infra.automation_development_office.grafana_install

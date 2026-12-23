@@ -101,6 +101,19 @@
       }}
   when: (grafana_upload_dashboards_work_items | length) > 0
 
+- name: Wait for Grafana API before dashboard upload
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.grafana_install
+    tasks_from: wait-grafana-api-ready.yml
+  vars:
+    grafana_install_hostname: >-
+      {{
+        grafana_hostname
+        | default(grafana_install_hostname, true)
+        | default('')
+      }}
+  when: (grafana_upload_dashboards_work_items | length) > 0
+
 - name: List Grafana datasources to resolve name → uid
   ansible.builtin.uri:
     url: "{{ grafana_upload_dashboards_url }}/api/datasources"

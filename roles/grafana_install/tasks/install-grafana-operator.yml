@@ -188,6 +188,165 @@
   retries: "{{ grafana_install_crd_retries | default(60) | int }}"
   delay: "{{ grafana_install_crd_delay | default(10) | int }}"
 
+- name: Resolve Grafana persistent storage before creating the instance
+  ansible.builtin.set_fact:
+    grafana_install_storage_class: >-
+      {{
+        grafana_install_storage_class
+        | default(storage_class)
+        | default('')
+        | string
+        | trim
+      }}
+    grafana_install_storage_size: >-
+      {{
+        grafana_install_storage_size
+        | default(storage_size)
+        | default('')
+        | string
+        | trim
+      }}
+  changed_when: false
+
+- name: Assert Grafana storage class and size before creating the instance
+  ansible.builtin.assert:
+    that:
+      - (grafana_install_storage_class | length) > 0
+      - (grafana_install_storage_size | length) > 0
+    fail_msg: >-
+      Grafana install needs storage_class and storage_size so the
+      grafana-pvc claim can be created or reused. Nothing was changed.
+
+- name: Read existing Grafana data PVC before creating the instance
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: grafana-pvc
+    namespace: "{{ name_space }}"
+  register: grafana_install_precreate_data_pvc
+
+- name: Reuse a compatible Grafana data PVC size and class when the claim exists
+  vars:
+    grafana_install_precreate_pvc: "{{ grafana_install_precreate_data_pvc.resources | first | default({}) }}"
+    grafana_install_precreate_pvc_class: >-
+      {{ grafana_install_precreate_pvc.spec.storageClassName | default('') | string | trim }}
+    grafana_install_precreate_pvc_size: >-
+      {{ grafana_install_precreate_pvc.spec.resources.requests.storage | default('') | string | trim }}
+    grafana_install_precreate_pvc_modes: "{{ grafana_install_precreate_pvc.spec.accessModes | default([]) }}"
+  ansible.builtin.set_fact:
+    grafana_install_effective_storage_class: >-
+      {{
+        grafana_install_precreate_pvc_class
+        if (
+          (grafana_install_precreate_data_pvc.resources | default([]) | length) > 0
+          and (grafana_install_precreate_pvc_class | length) > 0
+        )
+        else grafana_install_storage_class
+      }}
+    grafana_install_effective_storage_size: >-
+      {{
+        grafana_install_precreate_pvc_size
+        if (
+          (grafana_install_precreate_data_pvc.resources | default([]) | length) > 0
+          and (grafana_install_precreate_pvc_size | length) > 0
+        )
+        else grafana_install_storage_size
+      }}
+    grafana_install_precreate_pvc_incompatible: >-
+      {{
+        (grafana_install_precreate_data_pvc.resources | default([]) | length) > 0
+        and (
+          (
+            (grafana_install_precreate_pvc_class | length) > 0
+            and grafana_install_precreate_pvc_class != grafana_install_storage_class
+          )
+          or ('ReadWriteOnce' not in grafana_install_precreate_pvc_modes)
+        )
+      }}
+  changed_when: false
+
+- name: Fail when the existing Grafana data PVC cannot be reused
+  ansible.builtin.fail:
+    msg: >-
+      Existing PVC grafana-pvc in namespace '{{ name_space }}' is not
+      compatible with storage_class '{{ grafana_install_storage_class }}'
+      and ReadWriteOnce. ADO will not delete or recreate that PVC.
+      Nothing was changed.
+  when: grafana_install_precreate_pvc_incompatible | default(false) | bool
+
+- name: Read existing Grafana Deployment before CR apply
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ grafana_install_deployment_name | default('grafana-deployment') }}"
+    namespace: "{{ name_space }}"
+  register: grafana_install_precreate_deploy
+
+- name: Record whether Grafana CR apply may mount the data PVC now
+  vars:
+    grafana_install_precreate_deploy_first: "{{ grafana_install_precreate_deploy.resources | default([]) | first | default({}) }}"
+    grafana_install_precreate_deploy_spec: "{{ grafana_install_precreate_deploy_first.spec | default({}) }}"
+    grafana_install_precreate_deploy_template: "{{ grafana_install_precreate_deploy_spec.template | default({}) }}"
+    grafana_install_precreate_deploy_pod: "{{ grafana_install_precreate_deploy_template.spec | default({}) }}"
+    grafana_install_precreate_deploy_volumes: "{{ grafana_install_precreate_deploy_pod.volumes | default([]) }}"
+    grafana_install_precreate_data_volume: >-
+      {{
+        grafana_install_precreate_deploy_volumes
+        | selectattr('name', 'equalto', grafana_install_data_volume_name | default('grafana-data'))
+        | list
+        | first
+        | default({})
+      }}
+  ansible.builtin.set_fact:
+    grafana_install_precreate_deploy_exists: >-
+      {{ (grafana_install_precreate_deploy.resources | default([]) | length) > 0 }}
+    grafana_install_precreate_data_on_pvc: >-
+      {{
+        (grafana_install_precreate_data_volume.persistentVolumeClaim.claimName | default(''))
+        == (grafana_install_data_pvc_name | default('grafana-pvc'))
+      }}
+    grafana_install_cr_mount_pvc_now: >-
+      {{
+        (grafana_install_precreate_deploy.resources | default([]) | length) == 0
+        or (
+          (grafana_install_precreate_data_volume.persistentVolumeClaim.claimName | default(''))
+          == (grafana_install_data_pvc_name | default('grafana-pvc'))
+        )
+      }}
+  changed_when: false
+
+- name: Keep an existing emptyDir Grafana data volume until persistence inspects it
+  ansible.builtin.debug:
+    msg: >-
+      Existing Grafana Deployment uses volume
+      '{{ grafana_install_data_volume_name | default("grafana-data") }}'
+      without PVC '{{ grafana_install_data_pvc_name | default("grafana-pvc") }}'.
+      CR apply will not remount that volume yet. Persistence inspects
+      emptyDir SQLite files before any remount so existing database
+      contents are not discarded.
+  when:
+    - grafana_install_precreate_deploy_exists | default(false) | bool
+    - not (grafana_install_cr_mount_pvc_now | default(false) | bool)
+
+- name: Build Grafana CR pod spec for this apply
+  ansible.builtin.set_fact:
+    grafana_install_cr_pod_spec: >-
+      {{
+        {
+          'volumes': [
+            {
+              'name': grafana_install_data_volume_name | default('grafana-data'),
+              'persistentVolumeClaim': {
+                'claimName': grafana_install_data_pvc_name | default('grafana-pvc')
+              }
+            }
+          ]
+        }
+        if grafana_install_cr_mount_pvc_now | default(true) | bool
+        else {}
+      }}
+  changed_when: false
+
 - name: Deploy Grafana instance using Operator
   kubernetes.core.k8s:
     definition:
@@ -197,39 +356,32 @@
         name: grafana
         namespace: "{{ name_space }}"
       spec:
-        ingress:
-          enabled: true
         config: "{{ grafana_install_config }}"
         deployment:
           spec:
             replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"
+            strategy:
+              type: Recreate
+            template:
+              spec: "{{ grafana_install_cr_pod_spec }}"
         persistentVolumeClaim:
           spec:
             accessModes: ["ReadWriteOnce"]
-            storageClassName: "{{ storage_class }}"
+            storageClassName: "{{ grafana_install_effective_storage_class }}"
             resources:
               requests:
-                storage: "{{ storage_size }}"
+                storage: "{{ grafana_install_effective_storage_size }}"
 
-- name: Allow grafana-sa to use privileged SCC (bypasses fsGroup/seccomp blocks)
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: rbac.authorization.k8s.io/v1
-      kind: RoleBinding
-      metadata:
-        name: grafana-privileged-scc
-        namespace: "{{ name_space }}"
-      roleRef:
-        apiGroup: rbac.authorization.k8s.io
-        kind: ClusterRole
-        name: system:openshift:scc:privileged
-      subjects:
-        - kind: ServiceAccount
-          name: grafana-sa
-          namespace: "{{ name_space }}"
+- name: Keep Grafana on restricted-v2 unless elevated SCC is explicitly requested
+  ansible.builtin.debug:
+    msg: >-
+      Grafana Operator v5 on OpenShift runs grafana-sa under restricted-v2.
+      privileged and anyuid SCC grants are not required for the supported
+      CR, Route, or PVC mount. ADO does not create those RoleBindings
+      unless grafana_install_grant_elevated_scc is true. Existing live
+      RoleBindings are left unchanged.
 
-- name: Allow grafana-sa to use anyuid SCC (fix fsGroup=472 forbidden)
+- name: Optionally grant grafana-sa anyuid SCC
   kubernetes.core.k8s:
     state: present
     definition:
@@ -246,15 +398,7 @@
         - kind: ServiceAccount
           name: grafana-sa
           namespace: "{{ name_space }}"
-
-- name: Delete failed Grafana replicaset pods so it retries with new SCC
-  kubernetes.core.k8s:
-    state: absent
-    api_version: v1
-    kind: Pod
-    namespace: "{{ name_space }}"
-    label_selectors:
-      - app=grafana
+  when: grafana_install_grant_elevated_scc | default(false) | bool
 
 - name: Create Route to expose Grafana
   kubernetes.core.k8s:
@@ -337,22 +481,14 @@
 - name: Set Grafana memory and readiness probe
   ansible.builtin.import_tasks: ensure-grafana-resources.yml
 
+- name: Mount Grafana persistent storage at /var/lib/grafana
+  ansible.builtin.import_tasks: ensure-grafana-persistence.yml
+
 - name: Mount Grafana OIDC private CA ConfigMap into the Grafana pod
   ansible.builtin.import_tasks: ensure-grafana-oidc-ca-mount.yml
   when:
     - grafana_install_oidc_enabled | default(false) | bool
     - (grafana_install_oidc_tls_client_ca | default('') | string | length) > 0
 
-- name: Wait for Grafana API to be ready (/api/health)
-  ansible.builtin.uri:
-    url: "https://{{ grafana_install_hostname }}/api/health"
-    method: GET
-    validate_certs: "{{ grafana_install_validate_certs | default(false) }}"
-    status_code: 200
-    return_content: true
-  register: grafana_install_health
-  until:
-    - grafana_install_health.status == 200
-    - (grafana_install_health.json.database | default('ok')) in ['ok', 'connected']
-  retries: 60
-  delay: 5
+- name: Wait for Grafana API after install
+  ansible.builtin.import_tasks: wait-grafana-api-ready.yml

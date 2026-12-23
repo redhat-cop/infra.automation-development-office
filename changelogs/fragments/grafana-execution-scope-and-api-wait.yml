@@ -1,0 +1,17 @@
+---
+bugfixes:
+  - >-
+    grafana - Without AAP now runs a selection-aware orchestration playbook
+    that imports the same child playbooks Controller Grafana Workflow uses.
+    Unselected SMTP, folders, alerts, and alternate route no longer run.
+    Install no longer leaves ``grafana_install_scope`` facts that made later
+    OIDC/email plays reinstall Grafana. OIDC and SMTP wait for
+    ``/api/health`` after restarting Grafana pods, and datasource, folder,
+    dashboard, and alert jobs wait for the Grafana API before calling it.
+minor_changes:
+  - >-
+    grafana - Add Without AAP orchestration playbook
+    ``ado-grafana-orchestrate-bootstrap.yml`` driven by
+    ``grafana_selected_options``. Controller continues to use
+    ADO | Grafana Workflow. Legacy ``ado-deploy-bootstrap.yml`` remains a
+    full-stack CLI entry point and is not auto-selected by the local runner.

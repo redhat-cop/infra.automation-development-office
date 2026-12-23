@@ -462,6 +462,14 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     category: platform
     app: grafana
 
+  # Without AAP orchestration parent (import_playbook children). Not a Contoller JT —
+  # Contoller uses ADO | Grafana Workflow of individual job templates instead.
+  - src: grafana/ado-grafana-orchestrate-bootstrap.yml
+    dest: playbooks/grafana/ado-grafana-orchestrate-bootstrap.yml
+    target_platform: openshift
+    category: platform
+    app: grafana_orchestrate
+
   - src: grafana/ado-deploy-datasource-bootstrap.yml
     dest: playbooks/grafana/ado-deploy-datasource-bootstrap.yml
     target_platform: openshift

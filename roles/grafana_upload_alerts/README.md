@@ -3,6 +3,8 @@
 Uploads Grafana alert rule JSON (``.json`` / ``.json.j2``) from
 ``grafana_alert_folders`` (git or path + ``alerts_path``). When that
 list is empty, the role falls back to ``grafana_folders``.
+The role waits for Grafana `/api/health` before alert API calls. A health
+timeout still fails the play.
 
 ## Role Author
 

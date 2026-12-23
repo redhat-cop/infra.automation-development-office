@@ -102,6 +102,7 @@ def test_grafana_oidc_reuses_saved_rhbk_without_selecting_rhbk(tmp_path):
     assert grafana_vars["oidc"]["verify_ssl"] is False
     assert grafana_vars["oidc"]["skip_tls_verify"] is True
     assert "admin_password" not in grafana_vars["oidc"]
+    assert grafana_vars["oidc"]["attach_groups_scope"] is False
     assert rhbk_vars["rhbk_hostname"] == "keycloak.apps.example.test"
     assert rhbk_vars["rhbk_realm"] == "demo"
     assert "rhbk_clients" not in rhbk_vars
@@ -118,6 +119,7 @@ def test_grafana_oidc_without_aap_writes_the_same_connection(tmp_path):
     grafana_vars = load(env_dir, "vars_grafana.yml")
     assert grafana_vars["oidc"]["issuer"] == "https://keycloak.apps.example.test/realms/demo"
     assert grafana_vars["oidc"]["verify_ssl"] is True
+    assert grafana_vars["oidc"]["attach_groups_scope"] is False
 
 
 def test_grafana_oidc_manual_issuer_without_rhbk(tmp_path):
@@ -131,6 +133,16 @@ def test_grafana_oidc_manual_issuer_without_rhbk(tmp_path):
     grafana_vars = load(env_dir, "vars_grafana.yml")
     assert grafana_vars["oidc"]["issuer"] == "https://sso.corp.example.test/realms/corp"
     assert grafana_vars["oidc"]["verify_ssl"] is True
+    assert grafana_vars["oidc"]["attach_groups_scope"] is False
+
+
+def test_grafana_oidc_attach_groups_scope_is_written_only_when_authorized(tmp_path):
+    preflight = grafana_only_preflight()
+    preflight["component_config"]["grafana"]["oidc"]["attach_groups_scope"] = True
+    result, env_dir = run(tmp_path, preflight, ["grafana"])
+    assert result.returncode == 0, result.stderr
+    grafana_vars = load(env_dir, "vars_grafana.yml")
+    assert grafana_vars["oidc"]["attach_groups_scope"] is True
 
 
 def test_grafana_oidc_blank_saved_realm_fails_and_does_not_invent(tmp_path):

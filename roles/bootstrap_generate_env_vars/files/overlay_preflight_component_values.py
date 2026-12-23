@@ -1412,11 +1412,33 @@ def merge_component(component, cfg):
             pop_all_standalone_keys(vars_data)
         existing_satellite_config = {}
     elif component == "grafana":
-        _grafana_opts = [
-            str(x).strip().lower()
-            for x in ((preflight.get("component_options") or {}).get("grafana") or [])
-        ]
-        if "standalone" not in _grafana_opts:
+        vars_data.setdefault("components_env", {}).setdefault("grafana", {})
+        # Authoritative selection list for orchestrator / JT gates:
+        # - explicit nonempty → those options
+        # - explicit [] → no operations (never invent install)
+        # - missing grafana key (legacy) → ["install"]
+        _opts_root = preflight.get("component_options")
+        if not isinstance(_opts_root, dict) or "grafana" not in _opts_root:
+            grafana_opts_lower = []
+            _grafana_selected_options = ["install"]
+        else:
+            grafana_options = _opts_root.get("grafana")
+            if not isinstance(grafana_options, list):
+                grafana_opts_lower = []
+                _grafana_selected_options = ["install"]
+            else:
+                grafana_opts_lower = [
+                    str(x).strip().lower()
+                    for x in grafana_options
+                    if str(x).strip()
+                ]
+                _grafana_selected_options = list(dict.fromkeys(grafana_opts_lower))
+        vars_data["grafana_selected_options"] = _grafana_selected_options
+        vars_data["components_env"]["grafana"]["grafana_selected_options"] = (
+            _grafana_selected_options
+        )
+        vars_data_changed = True
+        if "standalone" not in grafana_opts_lower:
             pop_all_standalone_keys(passthrough_public_values)
             pop_all_standalone_keys(vars_data)
         existing_satellite_config = {}
@@ -7330,6 +7352,7 @@ def apply_grafana_oidc_keycloak_connection():
         oidc_cfg["realm"] = settings["realm"]
     oidc_cfg["verify_ssl"] = settings["verify_ssl"]
     oidc_cfg["skip_tls_verify"] = settings["skip_tls"]
+    oidc_cfg["attach_groups_scope"] = settings.get("attach_groups_scope") is True
     if settings["ca_pem"]:
         oidc_cfg["ca_pem"] = settings["ca_pem"]
     issuer_manual = settings.get("issuer_manual") is True

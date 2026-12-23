@@ -1,0 +1,354 @@
+---
+# yamllint disable rule:line-length
+# Grafana requests the groups scope so role_attribute_path can map Keycloak
+# groups to Grafana roles. Discovery and this inspect path are read-only.
+# Attach the existing realm groups client scope only when
+# oidc.attach_groups_scope is true. Do not drop groups from requested scopes.
+# Do not create the Keycloak client. Manual OIDC may run without Keycloak
+# administrator credentials when inspect or attach is not authorized.
+
+- name: Resolve whether Grafana OIDC group mapping requires groups
+  ansible.builtin.set_fact:
+    grafana_install_oidc_attach_groups_scope: >-
+      {{
+        (oidc | default({})).attach_groups_scope
+        | default(grafana_install_oidc_attach_groups_scope)
+        | default(false)
+        | bool
+      }}
+    grafana_install_oidc_groups_required: >-
+      {{
+        (
+          'groups' in (
+            ((oidc.scopes | default(['openid', 'profile', 'email'])) + ['groups'])
+            | unique
+            | list
+          )
+        )
+        or (
+          (oidc.role_map | default([]) | selectattr('group', 'defined') | list | length) > 0
+        )
+      }}
+    grafana_install_oidc_requested_scopes: >-
+      {{ ((oidc.scopes | default(['openid', 'profile', 'email'])) + ['groups']) | unique | join(' ') }}
+  when: grafana_install_oidc_enabled | default(false) | bool
+  changed_when: false
+
+- name: Resolve Keycloak admin login for Grafana OIDC groups scope inspect
+  ansible.builtin.set_fact:
+    grafana_install_oidc_admin_user: >-
+      {{
+        (oidc | default({})).admin_user
+        | default((oidc | default({})).admin_username
+          | default(rhbk_admin_user
+            | default(ocp_rhbk_admin_user
+              | default(keycloak_admin_user | default('admin')))))
+      }}
+    grafana_install_oidc_admin_password: >-
+      {{
+        (oidc | default({})).admin_password
+        | default(rhbk_admin_password
+          | default(ocp_rhbk_admin_password
+            | default(keycloak_admin_password | default(''))))
+      }}
+  when: grafana_install_oidc_enabled | default(false) | bool
+  changed_when: false
+  no_log: true
+
+- name: Record whether Grafana OIDC can inspect the Keycloak client
+  ansible.builtin.set_fact:
+    grafana_install_oidc_groups_can_inspect: >-
+      {{ (grafana_install_oidc_admin_password | default('') | string | length) > 0 }}
+  when: grafana_install_oidc_enabled | default(false) | bool
+  changed_when: false
+  no_log: true
+
+- name: Fail when groups scope attach is authorized without Keycloak admin credentials
+  ansible.builtin.fail:
+    msg: >-
+      Grafana OIDC is authorized to attach the realm groups client scope,
+      but Keycloak administrator credentials were not available. Set RHBK
+      or Keycloak admin credentials, or ask a Keycloak administrator to
+      add groups as a default or optional client scope on
+      '{{ grafana_install_oidc_client_id }}'. Manual OIDC can continue
+      without admin credentials when attach is not authorized and the
+      client already allows groups. Requested scopes stay
+      '{{ grafana_install_oidc_requested_scopes }}'. Nothing was sent to
+      Grafana. Keycloak was not changed.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_required | default(true) | bool
+    - grafana_install_oidc_attach_groups_scope | bool
+    - not (grafana_install_oidc_groups_can_inspect | default(false) | bool)
+  no_log: true
+
+- name: Warn when Grafana OIDC cannot inspect Keycloak groups scope
+  ansible.builtin.debug:
+    msg: >-
+      Grafana OIDC requests '{{ grafana_install_oidc_requested_scopes }}'
+      for group-to-role mapping. Keycloak administrator credentials were
+      not available, so client '{{ grafana_install_oidc_client_id }}' was
+      not inspected and was not changed. Manual or externally managed
+      Keycloak remains supported. If login fails with Invalid scopes,
+      ask the Keycloak administrator to attach the existing realm groups
+      scope to that client, then rerun Grafana OIDC. Grafana does not
+      drop groups from the requested scopes.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_required | default(true) | bool
+    - not (grafana_install_oidc_groups_can_inspect | default(false) | bool)
+
+- name: Get Keycloak admin token for Grafana OIDC groups scope inspect
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/realms/master/protocol/openid-connect/token
+    method: POST
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: admin-cli
+      username: "{{ grafana_install_oidc_admin_user }}"
+      password: "{{ grafana_install_oidc_admin_password }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_groups_token
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+  no_log: true
+
+- name: Look up the Grafana Keycloak client for groups scope
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/clients?clientId={{ grafana_install_oidc_client_id | urlencode }}
+    method: GET
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_groups_client
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+  no_log: true
+
+- name: Fail when the Grafana Keycloak client was not found
+  ansible.builtin.fail:
+    msg: >-
+      Keycloak client '{{ grafana_install_oidc_client_id }}' was not found
+      in realm '{{ grafana_install_oidc_secret_realm }}'. Grafana OIDC does
+      not create that client. Create it with redirect
+      https://{{ grafana_install_hostname }}/* and attach the groups client
+      scope, then rerun Grafana OIDC. Keycloak was not changed.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - (grafana_install_oidc_groups_client.json | default([]) | length) == 0
+
+- name: Record Grafana Keycloak client UUID for groups scope
+  ansible.builtin.set_fact:
+    grafana_install_oidc_groups_client_uuid: "{{ grafana_install_oidc_groups_client.json[0].id }}"
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+  changed_when: false
+
+- name: Read default client scopes on the Grafana Keycloak client
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/clients/{{ grafana_install_oidc_groups_client_uuid }}/default-client-scopes
+    method: GET
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_groups_default_scopes
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+
+- name: Read optional client scopes on the Grafana Keycloak client
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/clients/{{ grafana_install_oidc_groups_client_uuid }}/optional-client-scopes
+    method: GET
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_groups_optional_scopes
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+
+- name: Record whether the Grafana client already allows groups
+  ansible.builtin.set_fact:
+    grafana_install_oidc_client_scope_names: >-
+      {{
+        (
+          (grafana_install_oidc_groups_default_scopes.json | default([]) | map(attribute='name') | list)
+          + (grafana_install_oidc_groups_optional_scopes.json | default([]) | map(attribute='name') | list)
+        ) | unique | list
+      }}
+    grafana_install_oidc_groups_scope_assigned: >-
+      {{
+        'groups' in (
+          (
+            (grafana_install_oidc_groups_default_scopes.json | default([]) | map(attribute='name') | list)
+            + (grafana_install_oidc_groups_optional_scopes.json | default([]) | map(attribute='name') | list)
+          ) | unique | list
+        )
+      }}
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+  changed_when: false
+
+- name: Report Grafana OIDC groups scope inspect result
+  ansible.builtin.debug:
+    msg: >-
+      Grafana OIDC client '{{ grafana_install_oidc_client_id }}'
+      groups scope assigned={{ grafana_install_oidc_groups_scope_assigned | default(false) }}.
+      Role mapping requires groups={{ grafana_install_oidc_groups_required | default(true) }}.
+      Attach authorized={{ grafana_install_oidc_attach_groups_scope | default(false) }}.
+      Requested scopes stay '{{ grafana_install_oidc_requested_scopes }}'.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+
+- name: Fail when groups is required, missing, and attach is not authorized
+  ansible.builtin.fail:
+    msg: >-
+      Keycloak client '{{ grafana_install_oidc_client_id }}' in realm
+      '{{ grafana_install_oidc_secret_realm }}' does not allow the groups
+      scope. Grafana role mapping requires groups, and Grafana OIDC is not
+      authorized to change the client. Ask a Keycloak administrator to add
+      the existing realm groups scope as a default or optional client
+      scope, or tick Attach the existing realm groups client scope and
+      rerun. Requested scopes stay
+      '{{ grafana_install_oidc_requested_scopes }}'. Group-based
+      authorization was not dropped. Nothing was sent to Grafana.
+      Keycloak was not changed.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_groups_required | default(true) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+    - not (grafana_install_oidc_attach_groups_scope | default(false) | bool)
+
+- name: Read realm client scopes to find groups
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/client-scopes
+    method: GET
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_realm_client_scopes
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_groups_required | default(true) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+    - grafana_install_oidc_attach_groups_scope | default(false) | bool
+
+- name: Fail when the realm has no groups client scope
+  ansible.builtin.fail:
+    msg: >-
+      Realm '{{ grafana_install_oidc_secret_realm }}' has no client scope
+      named groups. Grafana group-to-role mapping needs that scope and the
+      groups claim. Create the groups client scope with an OIDC group
+      membership mapper, then rerun Grafana OIDC. Requested scopes were
+      not changed. Keycloak was not changed.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_attach_groups_scope | default(false) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+    - grafana_install_oidc_realm_client_scopes is not skipped
+    - >-
+      (
+        grafana_install_oidc_realm_client_scopes.json
+        | default([])
+        | selectattr('name', 'equalto', 'groups')
+        | list
+        | length
+      ) == 0
+
+- name: Attach groups as a default client scope on the Grafana Keycloak client
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/clients/{{ grafana_install_oidc_groups_client_uuid }}/default-client-scopes/{{
+        (
+          grafana_install_oidc_realm_client_scopes.json
+          | selectattr('name', 'equalto', 'groups')
+          | map(attribute='id')
+          | first
+        )
+      }}
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    status_code: [204, 409]
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_attach_groups_scope | default(false) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+
+- name: Re-read default client scopes after authorized groups attach
+  ansible.builtin.uri:
+    url: >-
+      https://{{ grafana_install_oidc_secret_hostname }}/admin/realms/{{ grafana_install_oidc_secret_realm }}/clients/{{ grafana_install_oidc_groups_client_uuid }}/default-client-scopes
+    method: GET
+    headers:
+      Authorization: "Bearer {{ grafana_install_oidc_groups_token.json.access_token }}"
+    validate_certs: "{{ grafana_install_oidc_verify_ssl | bool }}"
+    return_content: true
+    status_code: [200]
+  register: grafana_install_oidc_groups_default_scopes_after
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_attach_groups_scope | default(false) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+
+- name: Fail when the Grafana client still does not allow groups
+  ansible.builtin.fail:
+    msg: >-
+      Keycloak client '{{ grafana_install_oidc_client_id }}' still does not
+      allow the groups scope after the authorized attach. Grafana requests
+      '{{ grafana_install_oidc_requested_scopes }}'
+      so group role mapping can read the groups claim. Add groups as a
+      default or optional client scope, then rerun Grafana OIDC.
+  when:
+    - grafana_install_oidc_enabled | default(false) | bool
+    - grafana_install_oidc_groups_can_inspect | default(false) | bool
+    - grafana_install_oidc_attach_groups_scope | default(false) | bool
+    - not (grafana_install_oidc_groups_scope_assigned | default(false) | bool)
+    - grafana_install_oidc_groups_default_scopes_after is not skipped
+    - >-
+      'groups' not in (
+        grafana_install_oidc_groups_default_scopes_after.json
+        | default([])
+        | map(attribute='name')
+        | list
+      )
+
+- name: Report Grafana OIDC groups scope status
+  ansible.builtin.debug:
+    msg: >-
+      Grafana OIDC client '{{ grafana_install_oidc_client_id }}' allows
+      groups, or groups inspect was skipped because administrator
+      credentials were not available. Grafana will keep requesting groups
+      so role_map can assign Grafana roles from Keycloak group membership.
+  when: grafana_install_oidc_enabled | default(false) | bool

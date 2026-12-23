@@ -48,3 +48,6 @@
     namespace: "{{ name_space }}"
     label_selectors:
       - app=grafana
+
+- name: Wait for Grafana API after config restart
+  ansible.builtin.import_tasks: wait-grafana-api-ready.yml

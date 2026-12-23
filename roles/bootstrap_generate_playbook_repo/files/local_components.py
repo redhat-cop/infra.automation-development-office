@@ -149,6 +149,18 @@ def is_rhbk_orchestrate(path, title=''):
     return 'ado-rhbk-orchestrate' in blob
 
 
+def is_grafana_orchestrate(path, title=''):
+    """Without AAP parent playbook (Contoller uses Grafana Workflow instead)."""
+    blob = f'{path} {title}'.lower()
+    return 'ado-grafana-orchestrate' in blob
+
+
+def is_grafana_legacy_bootstrap(path, title=''):
+    """Full-stack CLI convenience playbook; not the Without AAP runner default."""
+    blob = f'{path} {title}'.lower()
+    return path.replace('\\', '/').endswith('playbooks/grafana/ado-deploy-bootstrap.yml')
+
+
 def _is_runnable_play(play):
     """True when a YAML document is an executable play (not a task-file fragment).
 
@@ -222,6 +234,22 @@ def build(repo, catalogue, controller, environment):
                 'Without AAP orchestration parent — imports selected RHBK child '
                 'playbooks (same children Contoller JTs run). Contoller uses '
                 'ADO | RHBK Workflow instead of this file.'
+            )
+        elif is_grafana_orchestrate(path, title):
+            title = template.get('name') or 'ADO | Grafana Orchestrate (Without AAP)'
+            reason = (
+                'Without AAP orchestration parent — imports selected Grafana child '
+                'playbooks (same children Contoller JTs run). Contoller uses '
+                'ADO | Grafana Workflow instead of this file.'
+            )
+        elif is_grafana_legacy_bootstrap(path, title):
+            recommended = False
+            title = template.get('name') or 'ADO | Grafana full-stack bootstrap (legacy CLI)'
+            reason = (
+                'Legacy CLI convenience playbook that installs Grafana and then '
+                'runs every content step. Prefer the Grafana orchestration '
+                'playbook or individual Day-2 children so unselected operations '
+                'do not run.'
             )
         steps.append({
             'id': path,

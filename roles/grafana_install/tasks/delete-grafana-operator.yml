@@ -10,6 +10,34 @@
         name: grafana
         namespace: "{{ name_space }}"
 
+- name: Read Grafana data PVC before uninstall
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: "{{ grafana_install_data_pvc_name | default('grafana-pvc') }}"
+    namespace: "{{ name_space }}"
+  register: grafana_install_uninstall_data_pvc
+  failed_when: false
+
+- name: Keep Grafana data PVC when the Grafana CR is removed
+  kubernetes.core.k8s_json_patch:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: "{{ grafana_install_data_pvc_name | default('grafana-pvc') }}"
+    namespace: "{{ name_space }}"
+    patch:
+      - op: replace
+        path: /metadata/ownerReferences
+        value: []
+  when:
+    - (grafana_install_uninstall_data_pvc.resources | default([]) | length) > 0
+    - >-
+      (
+        grafana_install_uninstall_data_pvc.resources[0].metadata.ownerReferences
+        | default([])
+        | length
+      ) > 0
+
 - name: Delete Grafana instance using Operator
   kubernetes.core.k8s:
     state: absent

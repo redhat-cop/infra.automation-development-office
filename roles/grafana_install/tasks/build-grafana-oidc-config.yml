@@ -249,6 +249,10 @@
     - grafana_install_oidc_client_secret is not defined
   no_log: true
 
+- name: Ensure the Grafana Keycloak client allows the groups scope
+  ansible.builtin.import_tasks: ensure-grafana-oidc-groups-scope.yml
+  when: grafana_install_oidc_enabled | default(false) | bool
+
 - name: Derive issuer URL for Keycloak
   ansible.builtin.set_fact:
     grafana_install_oidc_issuer_url: >-

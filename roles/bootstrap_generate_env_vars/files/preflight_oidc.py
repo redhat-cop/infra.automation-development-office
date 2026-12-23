@@ -414,6 +414,7 @@ def resolve_grafana_oidc_settings(preflight):
         "secret_manual": secret_manual,
         "ca_pem": first_text(oidc.get("ca_pem"), oidc.get("ca_bundle_pem")),
         "hosts_match_saved": hosts_match,
+        "attach_groups_scope": oidc.get("attach_groups_scope") is True,
     }
 
 

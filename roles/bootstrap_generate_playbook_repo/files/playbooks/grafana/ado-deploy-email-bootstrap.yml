@@ -18,5 +18,8 @@
     - name: ADO | Resolve vars for component from framework defaults + env overrides
       ansible.builtin.include_role:
         name: infra.automation_development_office.bootstrap_resolve_component
+    - name: ADO | Keep Grafana email configure-only (do not inherit install scope)
+      ansible.builtin.set_fact:
+        grafana_install_scope: email
   roles:
     - role: infra.automation_development_office.grafana_install

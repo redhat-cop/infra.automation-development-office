@@ -1,6 +1,7 @@
 # Role: infra.automation_development_office.grafana_upload_dashboards
 
 Grafana Upload Dashboards automation role. Primary tasks include: Render dashboard templates to /tmp; Replace datasource with Openshift in rendered JSON; Import Grafana dashboard.
+The role waits for Grafana `/api/health` before listing datasources or uploading dashboards. A health timeout still fails the play.
 
 ## Role Author
 

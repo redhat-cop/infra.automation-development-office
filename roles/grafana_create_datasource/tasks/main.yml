@@ -71,6 +71,14 @@
       grafana_create_datasource needs grafana_hostname and either grafana_api_key
       or grafana_admin_password (vault_grafana.yml / component_config.grafana).
 
+- name: Wait for Grafana API before datasource changes
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.grafana_install
+    tasks_from: wait-grafana-api-ready.yml
+  vars:
+    grafana_install_hostname: "{{ grafana_create_datasource_hostname }}"
+    grafana_install_validate_certs: "{{ grafana_create_datasource_validate_certs }}"
+
 - name: Collect datasource JSON from grafana_datasource_sources
   ansible.builtin.include_tasks: collect-datasource-files.yml
   loop: "{{ grafana_datasource_sources | default([]) }}"

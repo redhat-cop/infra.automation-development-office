@@ -3,6 +3,9 @@
 Creates Grafana Prometheus datasources via the Grafana HTTP API
 (`community.grafana.grafana_datasource`), after ensuring an OpenShift
 ServiceAccount token Secret (or using an explicit remote bearer token).
+The role waits for Grafana `/api/health` before calling the API, so a
+datasource job started just after an OIDC or SMTP restart does not fail on
+a temporary HTTP 503. A health timeout still fails the play.
 Also imports datasource JSON from optional `grafana_datasource_sources`
 (git or path), same pattern as dashboard folders.
 
