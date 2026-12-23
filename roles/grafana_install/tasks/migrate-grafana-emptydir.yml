@@ -48,6 +48,48 @@
       {{ grafana_install_emptydir_image }}
   changed_when: false
 
+- name: Read the Grafana pod fsGroup used for PVC access
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    name: "{{ grafana_install_emptydir_pod }}"
+    namespace: "{{ name_space }}"
+  register: grafana_install_migrate_grafana_pod
+
+- name: Record the Grafana pod fsGroup for the PVC migration helper
+  ansible.builtin.set_fact:
+    grafana_install_migrate_fsgroup: >-
+      {{
+        (
+          grafana_install_migrate_grafana_pod.resources
+          | default([])
+          | first
+          | default({})
+        ).spec.securityContext.fsGroup
+        | default('')
+      }}
+  changed_when: false
+
+- name: Fail when the Grafana pod fsGroup cannot be read for migration
+  ansible.builtin.fail:
+    msg: >-
+      Grafana data on emptyDir must be copied to PVC
+      '{{ grafana_install_data_pvc_name }}', but ADO could not read
+      fsGroup from pod '{{ grafana_install_emptydir_pod }}'.
+      OpenShift restricted-v2 uses that fsGroup so the helper can
+      read and write the PVC. The PVC was not deleted and emptyDir
+      data was not discarded.
+  when: grafana_install_migrate_fsgroup | string | length == 0
+
+- name: Remove a leftover Grafana PVC migration helper before start
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Pod
+    name: grafana-ado-migrate
+    namespace: "{{ name_space }}"
+    wait: true
+
 - name: Start a restricted helper pod that mounts the Grafana data PVC
   kubernetes.core.k8s:
     state: present
@@ -65,6 +107,9 @@
         securityContext:
           runAsNonRoot: true
           runAsUser: "{{ grafana_install_migrate_uid | int }}"
+          fsGroup: "{{ grafana_install_migrate_fsgroup | int }}"
+          seccompProfile:
+            type: RuntimeDefault
         containers:
           - name: migrate
             image: "{{ grafana_install_migrate_image }}"
@@ -113,6 +158,22 @@
       fi;
       if [ -f grafana.db ]; then echo PVC_SQLITE_PRESENT; else echo PVC_SQLITE_ABSENT; fi'
   register: grafana_install_migrate_pvc_inspect
+  failed_when: false
+
+- name: Fail when the Grafana PVC cannot be inspected
+  ansible.builtin.fail:
+    msg: >-
+      ADO started helper pod 'grafana-ado-migrate' but could not read
+      PVC '{{ grafana_install_data_pvc_name }}' at /mnt/grafana-data.
+      The helper uses the Grafana process UID and the Grafana pod
+      fsGroup so OpenShift restricted-v2 can grant volume access.
+      The PVC was not deleted and emptyDir data was not discarded.
+      Details:
+      {{ grafana_install_migrate_pvc_inspect.stderr | default('') }}
+      {{ grafana_install_migrate_pvc_inspect.stdout | default('') }}
+  when: >-
+    (grafana_install_migrate_pvc_inspect.rc | default(1) | int) != 0
+    or 'PVC_LIST_BEGIN' not in (grafana_install_migrate_pvc_inspect.stdout | default(''))
 
 - name: Record Grafana PVC migration marker and contents
   ansible.builtin.set_fact:

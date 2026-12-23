@@ -73,9 +73,12 @@ the role inspects that directory. If there is no data to preserve, it
 remounts the volume onto `grafana-pvc`. If data is present, including
 SQLite `grafana.db` and WAL files, ADO copies a consistent backup onto
 the PVC, verifies the destination, remounts Grafana, waits for
-`/api/health`, and checks the migrated database. Interrupted copies
-resume from a marker on the PVC. Unrelated PVC contents are not
-overwritten. The existence of SQLite alone is not a failure.
+`/api/health`, and checks the migrated database. The helper pod uses
+the Grafana process UID and the Grafana pod `fsGroup`, with
+restricted-v2 `seccompProfile: RuntimeDefault`. A leftover helper
+from a failed copy is removed before the next attempt. Interrupted
+copies resume from a marker on the PVC. Unrelated PVC contents are
+not overwritten. The existence of SQLite alone is not a failure.
 Uninstall removes the Grafana CR owner
 reference from `grafana-pvc` so deleting the CR does not
 garbage-collect the database.

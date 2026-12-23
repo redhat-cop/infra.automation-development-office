@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    grafana_install - Run the emptyDir-to-PVC migration helper with the
+    Grafana pod fsGroup and restricted-v2 RuntimeDefault seccomp.
+    The helper previously set only the Grafana UID, so OpenShift could
+    admit it without the supplemental fsGroup required to read and write
+    the data PVC. A leftover helper from a failed copy is removed before
+    the next attempt. The PVC is not deleted.

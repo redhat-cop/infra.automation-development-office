@@ -80,6 +80,12 @@ def test_emptydir_with_sqlite_migrates_instead_of_failing() -> None:
     assert "resume" in migrate.lower() or "resume_ready" in migrate
     assert "unrelated" in migrate
     assert "restricted" in migrate.lower() or "runAsNonRoot" in migrate
+    assert "fsGroup:" in migrate
+    assert "grafana_install_migrate_fsgroup" in migrate
+    assert "seccompProfile:" in migrate
+    assert "RuntimeDefault" in migrate
+    assert "Remove a leftover Grafana PVC migration helper before start" in migrate
+    assert "system:openshift:scc:privileged" not in migrate
     assert "wait-grafana-api-ready.yml" in persist
     assert WAIT.is_file()
 
