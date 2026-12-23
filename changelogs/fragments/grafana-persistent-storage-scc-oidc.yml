@@ -6,7 +6,8 @@ bugfixes:
     PVC from ``spec.persistentVolumeClaim`` but still defaults that volume to
     ``emptyDir``, so SQLite dashboards, datasources, and local users were lost
     on pod replacement. Compatible existing PVCs are reused. ADO does not
-    delete the PVC or copy leftover emptyDir database files onto it.
+    delete the PVC. Leftover emptyDir data is copied onto the PVC before
+    remount.
     PostgreSQL remains a separate database; the Grafana data PVC still holds
     the Grafana data directory.
   - >-
@@ -29,7 +30,6 @@ bugfixes:
     credentials when attach is not authorized.
   - >-
     grafana_install - Before remounting an existing Grafana instance from
-    emptyDir to PVC ``grafana-pvc``, inspect ``grafana.db`` inside the
-    Grafana pod. If SQLite files are present, stop with migration
-    guidance. Do not copy, discard, or overwrite the database. Uninstall
-    still keeps ``grafana-pvc``.
+    emptyDir to PVC ``grafana-pvc``, inspect ``/var/lib/grafana``. Copy
+    existing data onto the PVC, verify it, then remount. Uninstall still
+    keeps ``grafana-pvc``.

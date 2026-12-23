@@ -199,6 +199,10 @@ def build(repo, catalogue, controller, environment):
             _is_runnable_play(p) for p in plays
         ):
             continue
+        # Collection CLI keeps the full-stack Grafana playbook. Preflight
+        # never offers it as a selectable execution step.
+        if is_grafana_legacy_bootstrap(path):
+            continue
         template = templates.get(path, {})
         # Local / no-AAP runs already have form intent in generated group_vars.
         # Do not re-surface Contoller survey fields (that felt like a second form).
@@ -236,21 +240,32 @@ def build(repo, catalogue, controller, environment):
                 'ADO | RHBK Workflow instead of this file.'
             )
         elif is_grafana_orchestrate(path, title):
-            title = template.get('name') or 'ADO | Grafana Orchestrate (Without AAP)'
+            title = 'Grafana'
             reason = (
-                'Without AAP orchestration parent — imports selected Grafana child '
-                'playbooks (same children Contoller JTs run). Contoller uses '
-                'ADO | Grafana Workflow instead of this file.'
+                'Runs the Grafana operations selected in Step 4, in the same '
+                'order as Using AAP.'
             )
-        elif is_grafana_legacy_bootstrap(path, title):
-            recommended = False
-            title = template.get('name') or 'ADO | Grafana full-stack bootstrap (legacy CLI)'
-            reason = (
-                'Legacy CLI convenience playbook that installs Grafana and then '
-                'runs every content step. Prefer the Grafana orchestration '
-                'playbook or individual Day-2 children so unselected operations '
-                'do not run.'
-            )
+        grafana_step4_titles = {
+            'playbooks/grafana/ado-deploy-install-bootstrap.yml': 'Install Grafana',
+            'playbooks/grafana/ado-install-grafana-standalone-bootstrap.yml': (
+                'Install Grafana Standalone'
+            ),
+            'playbooks/grafana/ado-deploy-oidc-bootstrap.yml': 'Configure OIDC',
+            'playbooks/grafana/ado-deploy-email-bootstrap.yml': 'Configure Email',
+            'playbooks/grafana/ado-deploy-datasource-bootstrap.yml': (
+                'Configure Datasources'
+            ),
+            'playbooks/grafana/ado-deploy-folders-bootstrap.yml': 'Configure Folders',
+            'playbooks/grafana/ado-deploy-dashboards-bootstrap.yml': (
+                'Configure Dashboards'
+            ),
+            'playbooks/grafana/ado-deploy-alerts-bootstrap.yml': 'Configure Alerts',
+            'playbooks/grafana/ado-create-custom-route.yml': (
+                'Deploy Grafana Alternate Route'
+            ),
+        }
+        if path.replace('\\', '/') in grafana_step4_titles:
+            title = grafana_step4_titles[path.replace('\\', '/')]
         steps.append({
             'id': path,
             'playbook': path,

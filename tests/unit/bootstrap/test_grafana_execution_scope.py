@@ -20,7 +20,25 @@ OIDC = PLAYBOOKS / "ado-deploy-oidc-bootstrap.yml"
 EMAIL = PLAYBOOKS / "ado-deploy-email-bootstrap.yml"
 LEGACY = PLAYBOOKS / "ado-deploy-bootstrap.yml"
 OVERLAY = ROOT / "roles/bootstrap_generate_env_vars/files/overlay_preflight_component_values.py"
+GENERATE = ROOT / "roles/bootstrap_generate_env_vars/tasks/main.yml"
+PLAYBOOK_CATALOG = ROOT / "roles/bootstrap_generate_playbook_repo/defaults/main.yml"
 ANSIBLE = shutil.which("ansible-playbook") or "/usr/bin/ansible-playbook"
+
+
+def test_grafana_orchestrate_is_emitted_when_grafana_is_selected() -> None:
+    """Catalogue tags the parent grafana_orchestrate; generation must select it."""
+    generate = GENERATE.read_text(encoding="utf-8")
+    assert "['grafana_orchestrate']" in generate
+    assert "bootstrap_generate_env_vars_preflight_grafana_selected" in generate
+    catalog = yaml.safe_load(PLAYBOOK_CATALOG.read_text(encoding="utf-8"))
+    by_dest = {
+        item["dest"]: item["app"]
+        for item in catalog["bootstrap_generate_playbook_repo_generated_playbooks"]
+    }
+    assert (
+        by_dest["playbooks/grafana/ado-grafana-orchestrate-bootstrap.yml"]
+        == "grafana_orchestrate"
+    )
 
 
 def test_orchestrator_imports_children_and_not_roles() -> None:

@@ -87,6 +87,10 @@
 # yamllint disable rule:line-length
 # RHBK: when rhbk is selected, also emit rhbk_orchestrate (Without AAP parent
 # playbook seed). Contoller uses ADO | RHBK Workflow instead of that file.
+# Grafana: when grafana is selected, also emit grafana_orchestrate. The
+# catalogue tags the parent ``app: grafana_orchestrate``, so generation
+# drops it unless that app is in the selected-app list. Contoller uses
+# ADO | Grafana Workflow instead of that file.
 # Never put raw ``#`` comments inside the Jinja expression below — they are
 # not YAML comments inside ``>-`` and Ansible fails with unexpected char '#'.
 - name: Prefer component app selections over stale selected_component_apps
@@ -369,6 +373,12 @@
             )
             +
             (
+              ['grafana_orchestrate']
+              if bootstrap_generate_env_vars_preflight_grafana_selected
+              else []
+            )
+            +
+            (
               ['rhbk_realm']
               if (
                 bootstrap_generate_env_vars_preflight_rhbk_selected
@@ -493,6 +503,18 @@
         'rhbk' in bootstrap_generate_env_vars_preflight_components
         or 'rhbk' in (
           bootstrap_generate_env_vars_preflight_component_apps.openshift
+          | default([])
+        )
+      }}
+    bootstrap_generate_env_vars_preflight_grafana_selected: >-
+      {{
+        'grafana' in bootstrap_generate_env_vars_preflight_components
+        or 'grafana' in (
+          bootstrap_generate_env_vars_preflight_component_apps.openshift
+          | default([])
+        )
+        or 'grafana' in (
+          bootstrap_generate_env_vars_preflight_component_apps.rhel
           | default([])
         )
       }}

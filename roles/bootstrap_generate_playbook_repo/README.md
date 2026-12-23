@@ -98,11 +98,17 @@ supporting task files and **parse-only** static import dependencies.
 Ansible loads every relative ``import_playbook`` / ``import_tasks`` /
 ``include_tasks`` target at parse time even when the import has ``when: false``.
 When an orchestration parent (for example RHBK Without AAP
-``ado-rhbk-orchestrate-bootstrap.yml``) is emitted, generation resolves the
+``ado-rhbk-orchestrate-bootstrap.yml`` or Grafana Without AAP
+``ado-grafana-orchestrate-bootstrap.yml``) is emitted, generation resolves the
 recursive static import closure from the seed sources and copies every required
-target onto disk. Dependency-only copies are marked ``parse_dependency`` and
+target onto disk. The parent is selected only when ``rhbk_orchestrate`` /
+``grafana_orchestrate`` is in the playbook app list (same RHBK pattern). Dependency-only copies are marked ``parse_dependency`` and
 are omitted from the execution catalog: disk presence is not authorization and
 does not expose extra unselected operations in the plan.
+
+The collection still ships Grafana ``ado-deploy-bootstrap.yml`` for CLI
+backward compatibility. The Preflight execution plan omits that full-stack
+file. Step 6 shows the Grafana operations selected in Step 4.
 
 When `cert_manager` is selected, IdM ACME and AWSPCA playbooks are
 included only for the matching cert-manager mode, and the default-ingress

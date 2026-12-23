@@ -322,8 +322,7 @@
       '{{ grafana_install_data_volume_name | default("grafana-data") }}'
       without PVC '{{ grafana_install_data_pvc_name | default("grafana-pvc") }}'.
       CR apply will not remount that volume yet. Persistence inspects
-      emptyDir SQLite files before any remount so existing database
-      contents are not discarded.
+      emptyDir data, copies it onto the PVC when present, then remounts.
   when:
     - grafana_install_precreate_deploy_exists | default(false) | bool
     - not (grafana_install_cr_mount_pvc_now | default(false) | bool)

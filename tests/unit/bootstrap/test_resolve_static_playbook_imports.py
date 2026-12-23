@@ -25,6 +25,27 @@ def _full_catalog() -> list[dict]:
     return list(data["bootstrap_generate_playbook_repo_generated_playbooks"])
 
 
+def test_grafana_orchestrate_closure_includes_all_static_children() -> None:
+    orch = SEEDS / "grafana" / "ado-grafana-orchestrate-bootstrap.yml"
+    text = orch.read_text(encoding="utf-8")
+    assert "ansible.builtin.import_playbook:" in text
+    closure = rsi.resolve_closure([orch], SEEDS)
+    names = {p.name for p in closure}
+    assert "ado-grafana-orchestrate-bootstrap.yml" in names
+    for required in (
+        "ado-deploy-install-bootstrap.yml",
+        "ado-install-grafana-standalone-bootstrap.yml",
+        "ado-deploy-oidc-bootstrap.yml",
+        "ado-deploy-email-bootstrap.yml",
+        "ado-deploy-datasource-bootstrap.yml",
+        "ado-deploy-folders-bootstrap.yml",
+        "ado-deploy-dashboards-bootstrap.yml",
+        "ado-deploy-alerts-bootstrap.yml",
+        "ado-create-custom-route.yml",
+    ):
+        assert required in names, f"missing {required} in {sorted(names)}"
+
+
 def test_rhbk_orchestrate_closure_includes_all_static_children() -> None:
     orch = SEEDS / "rhbk" / "ado-rhbk-orchestrate-bootstrap.yml"
     closure = rsi.resolve_closure([orch], SEEDS)

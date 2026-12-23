@@ -1,0 +1,7 @@
+---
+bugfixes:
+  - >-
+    grafana - Emit ``grafana_orchestrate`` when Grafana is selected so
+    Bootstrap generates ``ado-grafana-orchestrate-bootstrap.yml``. Without
+    AAP Step 6 expected that parent, but generation previously kept only
+    the independent child playbooks and left nothing auto-selected.

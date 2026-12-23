@@ -255,6 +255,79 @@ def test_build_includes_fqcn_import_and_excludes_task_file(tmp_path: Path) -> No
     assert all("import_playbook" not in doc for doc in orch_docs)
 
 
+def test_build_includes_grafana_fqcn_orchestrator(tmp_path: Path) -> None:
+    """Grafana parent uses ansible.builtin.import_playbook; discovery must keep it."""
+    repo = tmp_path / "repo"
+    grafana_dir = repo / "playbooks" / "grafana"
+    grafana_dir.mkdir(parents=True)
+    orch_src = (
+        ROOT
+        / "roles/bootstrap_generate_playbook_repo/files/playbooks/grafana"
+        / "ado-grafana-orchestrate-bootstrap.yml"
+    )
+    orch_dest = "playbooks/grafana/ado-grafana-orchestrate-bootstrap.yml"
+    (repo / orch_dest).write_text(orch_src.read_text(encoding="utf-8"), encoding="utf-8")
+    child_hosts = "playbooks/grafana/ado-deploy-install-bootstrap.yml"
+    (repo / child_hosts).write_text(
+        (
+            ROOT
+            / "roles/bootstrap_generate_playbook_repo/files/playbooks/grafana"
+            / "ado-deploy-install-bootstrap.yml"
+        ).read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    catalogue = [
+        {"dest": orch_dest, "app": "grafana_orchestrate"},
+        {"dest": child_hosts, "app": "grafana"},
+    ]
+    plan = local_components.build(repo, catalogue, _CONTROLLER, "dev")
+    playbooks = [step["playbook"] for step in plan["steps"]]
+    assert playbooks.count(orch_dest) == 1
+    assert child_hosts in playbooks
+    orch_docs = yaml.safe_load((repo / orch_dest).read_text(encoding="utf-8"))
+    assert any("hosts" in doc for doc in orch_docs)
+    assert any("ansible.builtin.import_playbook" in doc for doc in orch_docs)
+    orch_step = next(step for step in plan["steps"] if step["playbook"] == orch_dest)
+    assert orch_step.get("title") == "Grafana"
+    assert "Step 4" in (orch_step.get("reason") or "")
+    install_step = next(step for step in plan["steps"] if step["playbook"] == child_hosts)
+    assert install_step.get("title") == "Install Grafana"
+
+
+def test_build_omits_legacy_grafana_fullstack_from_preflight_plan(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    grafana_dir = repo / "playbooks" / "grafana"
+    grafana_dir.mkdir(parents=True)
+    src_dir = (
+        ROOT
+        / "roles/bootstrap_generate_playbook_repo/files/playbooks/grafana"
+    )
+    orch_dest = "playbooks/grafana/ado-grafana-orchestrate-bootstrap.yml"
+    install_dest = "playbooks/grafana/ado-deploy-install-bootstrap.yml"
+    legacy_dest = "playbooks/grafana/ado-deploy-bootstrap.yml"
+    for dest in (orch_dest, install_dest, legacy_dest):
+        (repo / dest).write_text(
+            (src_dir / Path(dest).name).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+    catalogue = [
+        {"dest": orch_dest, "app": "grafana_orchestrate"},
+        {"dest": install_dest, "app": "grafana"},
+        {"dest": legacy_dest, "app": "grafana"},
+    ]
+    plan = local_components.build(repo, catalogue, _CONTROLLER, "dev")
+    playbooks = [step["playbook"] for step in plan["steps"]]
+    assert orch_dest in playbooks
+    assert install_dest in playbooks
+    assert legacy_dest not in playbooks
+    titles = " ".join(str(step.get("title") or "") for step in plan["steps"])
+    reasons = " ".join(str(step.get("reason") or "") for step in plan["steps"])
+    assert "legacy" not in titles.lower()
+    assert "orchestrat" not in titles.lower()
+    assert "legacy" not in reasons.lower()
+    assert "orchestrat" not in reasons.lower()
+
+
 def test_build_malformed_yaml_raises_safely(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / "playbooks").mkdir(parents=True)

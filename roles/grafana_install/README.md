@@ -64,12 +64,19 @@ SQLite (`grafana.db`) then survives pod replacement, OIDC, SMTP, and
 repeated install. PostgreSQL keeps the database on `grafana-postgres`;
 the Grafana data PVC still holds plugins, sessions, and local files.
 A compatible existing `grafana-pvc` is reused. An incompatible claim
-stops the play. ADO does not delete `grafana-pvc`, does not shrink it,
-and does not copy leftover `emptyDir` database files onto the PVC.
-Before remounting an existing emptyDir instance, the role inspects
-`/var/lib/grafana/grafana.db` in the Grafana pod. If SQLite files are
-present, the play stops with migration guidance. ADO will not discard
-or overwrite that database. Uninstall removes the Grafana CR owner
+stops the play. ADO does not delete `grafana-pvc` and does not shrink it.
+Install Grafana reconciles an existing instance: the operator, namespace,
+Grafana CR, PVC, and Route are reused when they already exist. A Grafana
+pod that is restarting is waited on until it is Running.
+When the live Deployment still uses `emptyDir` at `/var/lib/grafana`,
+the role inspects that directory. If there is no data to preserve, it
+remounts the volume onto `grafana-pvc`. If data is present, including
+SQLite `grafana.db` and WAL files, ADO copies a consistent backup onto
+the PVC, verifies the destination, remounts Grafana, waits for
+`/api/health`, and checks the migrated database. Interrupted copies
+resume from a marker on the PVC. Unrelated PVC contents are not
+overwritten. The existence of SQLite alone is not a failure.
+Uninstall removes the Grafana CR owner
 reference from `grafana-pvc` so deleting the CR does not
 garbage-collect the database.
 
@@ -215,6 +222,7 @@ grafana_install/
 │   ├── build-grafana-oidc-config.yml
 │   ├── install-grafana-operator.yml
 │   ├── ensure-grafana-persistence.yml
+│   ├── migrate-grafana-emptydir.yml
 │   ├── ensure-grafana-oidc-groups-scope.yml
 │   ├── wait-grafana-api-ready.yml
 │   ├── patch-grafana-cr-config.yml
