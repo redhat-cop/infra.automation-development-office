@@ -11,8 +11,10 @@
 # grafana_group_cluster_dashboards (default true) controls whether the shared
 # "Openshift" folder (multi / K8S dropdown) is created and uploaded.
 #
-# Upload uses Grafana HTTP API with folderUid (required for folder placement on
-# current Grafana versions; community.grafana folderId alone leaves boards in General).
+# Upload uses Grafana HTTP API with the actual folder UID.
+# This role discovers destination folders, reuses a matching title,
+# and creates a missing folder before import. Configure Folders is
+# optional; dashboard upload does not depend on that playbook.
 
 - name: Normalize dashboard sources from grafana_folders
   ansible.builtin.set_fact:
@@ -112,6 +114,10 @@
         | default(grafana_install_hostname, true)
         | default('')
       }}
+  when: (grafana_upload_dashboards_work_items | length) > 0
+
+- name: Ensure dashboard destination folders exist
+  ansible.builtin.include_tasks: ensure-dashboard-folders.yml
   when: (grafana_upload_dashboards_work_items | length) > 0
 
 - name: List Grafana datasources to resolve name → uid
