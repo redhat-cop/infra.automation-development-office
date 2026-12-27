@@ -124,7 +124,7 @@ RoleBindings from an earlier install are left in place.
 | `grafana_install_memory_request` | Memory request for the Grafana container. | ❌ | `512Mi` |
 | `grafana_install_memory_limit` | Memory limit for the Grafana container. | ❌ | `2Gi` |
 | `grafana_install_cpu_request` | CPU request for the Grafana container. | ❌ | `100m` |
-| `grafana_install_replicas` | Grafana CR `spec.deployment.spec.replicas`. Preflight Replicas maps to this (`grafana_replicas`). | ❌ | `1` |
+| `grafana_install_replicas` | Grafana CR `spec.deployment.spec.replicas`. Preflight Replicas maps to this (`grafana_replicas`). The role writes this value as an integer on CR create and on later replica reconciliation. | ❌ | `1` |
 | `grafana_install_readiness_timeout_seconds` | Seconds `/api/health` may take before the readiness probe fails. | ❌ | `10` |
 | `grafana_install_readiness_failure_threshold` | Consecutive readiness failures before the pod is NotReady. | ❌ | `3` |
 | `grafana_install_cr_delete_retries` | Times to wait for the Grafana CR to disappear on `state: absent`. | ❌ | `36` |

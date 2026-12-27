@@ -347,6 +347,9 @@
       }}
   changed_when: false
 
+- name: Build Grafana CR deployment payload
+  ansible.builtin.import_tasks: build-grafana-cr-payload.yml
+
 - name: Deploy Grafana instance using Operator
   kubernetes.core.k8s:
     definition:
@@ -358,12 +361,7 @@
       spec:
         config: "{{ grafana_install_config }}"
         deployment:
-          spec:
-            replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"
-            strategy:
-              type: Recreate
-            template:
-              spec: "{{ grafana_install_cr_pod_spec }}"
+          spec: "{{ grafana_install_cr_deployment_spec }}"
         persistentVolumeClaim:
           spec:
             accessModes: ["ReadWriteOnce"]

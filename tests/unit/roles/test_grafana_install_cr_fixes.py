@@ -53,15 +53,24 @@ def test_readiness_probe_values_are_integers_via_from_yaml() -> None:
 def test_container_index_and_replicas_are_one_line_jinja() -> None:
     text = RESOURCES.read_text(encoding="utf-8")
     assert "grafana_install_resource_container_names.index('grafana')" in text
-    assert "grafana_install_replicas | int" in text
+    assert "grafana_install_cr_replicas_spec" in text
     install = (ROOT / "roles/grafana_install/tasks/install-grafana-operator.yml").read_text(
         encoding="utf-8"
     )
-    # to_json|from_json keeps replicas as a real int through AAP/Jinja stringification
-    assert (
-        'replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"'
-        in install
+    payload = (ROOT / "roles/grafana_install/tasks/build-grafana-cr-payload.yml").read_text(
+        encoding="utf-8"
     )
+    # Quoted Jinja mapping values stringify replicas on ansible-core 2.16.
+    # from_yaml keeps the CRD integer on create and on replica reconciliation.
+    assert "import_tasks: build-grafana-cr-payload.yml" in install
+    assert 'spec: "{{ grafana_install_cr_deployment_spec }}"' in install
+    assert "import_tasks: build-grafana-cr-payload.yml" in text
+    assert 'spec: "{{ grafana_install_cr_replicas_spec }}"' in text
+    assert "grafana_install_cr_replicas_yaml | from_yaml" in payload
+    assert "grafana_install_cr_deployment_yaml | from_yaml" in payload
+    assert "replicas: {{ grafana_install_cr_replicas_int }}" in payload
+    assert 'replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"' not in install
+    assert 'replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"' not in text
 
 
 def test_oidc_enabled_uses_nested_default() -> None:

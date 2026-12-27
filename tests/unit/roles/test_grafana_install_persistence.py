@@ -24,7 +24,11 @@ def test_generated_grafana_cr_mounts_pvc_and_omits_ingress_enabled() -> None:
     assert "claimName" in text
     assert "grafana-data" in text
     assert "grafana-pvc" in text
-    assert "type: Recreate" in text
+    payload = (
+        ROOT / "roles/grafana_install/tasks/build-grafana-cr-payload.yml"
+    ).read_text(encoding="utf-8")
+    assert "type: Recreate" in payload
+    assert 'spec: "{{ grafana_install_cr_deployment_spec }}"' in text
     assert "storageClassName: \"{{ grafana_install_effective_storage_class }}\"" in text
     assert "storage: \"{{ grafana_install_effective_storage_size }}\"" in text
     assert "persistentVolumeClaim:" in text

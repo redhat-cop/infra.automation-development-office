@@ -107,6 +107,10 @@
         value: "{{ grafana_install_container_readiness }}"
   when: grafana_install_resource_container_index is defined
 
+- name: Build Grafana CR integer replicas payload
+  ansible.builtin.import_tasks: build-grafana-cr-payload.yml
+  when: (grafana_install_resource_cr.resources | default([]) | length) > 0
+
 - name: Set Grafana replica count on the custom resource
   kubernetes.core.k8s:
     merge_type: merge
@@ -118,6 +122,5 @@
         namespace: "{{ name_space }}"
       spec:
         deployment:
-          spec:
-            replicas: "{{ grafana_install_replicas | int | to_json | from_json }}"
+          spec: "{{ grafana_install_cr_replicas_spec }}"
   when: (grafana_install_resource_cr.resources | default([]) | length) > 0
