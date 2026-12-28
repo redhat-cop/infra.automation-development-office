@@ -1,0 +1,290 @@
+---
+# Rename the managed legacy Federation job template in place when the new name
+# is not already present. Do not delete either template. Workflow generation
+# uses the LDAP Federation template only, so a leftover legacy template cannot
+# create a duplicate workflow node.
+# Controller job templates are stored with the organization prefix
+# (for example DEV | RHBK 389ds Federation), not the ADO | seed name.
+
+- name: AAP | Resolve legacy RHBK federation job template rename
+  ansible.builtin.set_fact:
+    bootstrap_controller_rhbk_federation_org: >-
+      {{
+        bootstrap_controller_organization
+        | default(controller_bootstrap_organization | default(''), true)
+        | string
+        | trim
+      }}
+    bootstrap_controller_rhbk_federation_jt_new: >-
+      {{
+        (
+          bootstrap_controller_organization
+          | default(controller_bootstrap_organization | default(''), true)
+          | string
+          | trim
+        )
+        ~ ' | RHBK LDAP Federation'
+      }}
+    bootstrap_controller_rhbk_federation_jt_legacy: >-
+      {{
+        (
+          bootstrap_controller_organization
+          | default(controller_bootstrap_organization | default(''), true)
+          | string
+          | trim
+        )
+        ~ ' | RHBK 389ds Federation'
+      }}
+    bootstrap_controller_rhbk_federation_rename_needed: >-
+      {{
+        (
+          bootstrap_controller_organization
+          | default(controller_bootstrap_organization | default(''), true)
+          | string
+          | trim
+          | length
+        ) > 0
+        and (
+          controller_templates
+          | default([])
+          | map(attribute='name')
+          | select(
+              'equalto',
+              (
+                (
+                  bootstrap_controller_organization
+                  | default(
+                      controller_bootstrap_organization | default(''),
+                      true
+                    )
+                  | string
+                  | trim
+                )
+                ~ ' | RHBK LDAP Federation'
+              )
+            )
+          | list
+          | length
+        ) > 0
+      }}
+
+- name: AAP | Look up legacy RHBK 389ds Federation job template
+  ansible.builtin.uri:
+    url: >-
+      {{
+        (
+          bootstrap_controller_aap_api_url
+          | default(controller_hostname | default(''))
+        )
+        ~ (
+          bootstrap_controller_aap_effective_api_path
+          | default('/api/controller/v2')
+        )
+        ~ '/job_templates/?name='
+        ~ (bootstrap_controller_rhbk_federation_jt_legacy | urlencode)
+        ~ '&page_size=10'
+      }}
+    method: GET
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ bootstrap_controller_controller_oauthtoken
+        }
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length > 0
+        )
+        else {}
+      }}
+    url_username: >-
+      {{
+        bootstrap_controller_controller_username
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    url_password: >-
+      {{
+        bootstrap_controller_controller_password
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    force_basic_auth: >-
+      {{
+        bootstrap_controller_controller_oauthtoken
+        | default('')
+        | length == 0
+      }}
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    return_content: true
+    status_code: [200]
+  register: bootstrap_controller_rhbk_federation_legacy_lookup
+  when: bootstrap_controller_rhbk_federation_rename_needed | bool
+
+- name: AAP | Look up current RHBK LDAP Federation job template
+  ansible.builtin.uri:
+    url: >-
+      {{
+        (
+          bootstrap_controller_aap_api_url
+          | default(controller_hostname | default(''))
+        )
+        ~ (
+          bootstrap_controller_aap_effective_api_path
+          | default('/api/controller/v2')
+        )
+        ~ '/job_templates/?name='
+        ~ (bootstrap_controller_rhbk_federation_jt_new | urlencode)
+        ~ '&page_size=10'
+      }}
+    method: GET
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ bootstrap_controller_controller_oauthtoken
+        }
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length > 0
+        )
+        else {}
+      }}
+    url_username: >-
+      {{
+        bootstrap_controller_controller_username
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    url_password: >-
+      {{
+        bootstrap_controller_controller_password
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    force_basic_auth: >-
+      {{
+        bootstrap_controller_controller_oauthtoken
+        | default('')
+        | length == 0
+      }}
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    return_content: true
+    status_code: [200]
+  register: bootstrap_controller_rhbk_federation_new_lookup
+  when: bootstrap_controller_rhbk_federation_rename_needed | bool
+
+- name: AAP | Rename legacy RHBK federation JT when unused
+  ansible.builtin.uri:
+    url: >-
+      {{
+        (
+          bootstrap_controller_aap_api_url
+          | default(controller_hostname | default(''))
+        )
+        ~ (
+          bootstrap_controller_aap_effective_api_path
+          | default('/api/controller/v2')
+        )
+        ~ '/job_templates/'
+        ~ (
+          bootstrap_controller_rhbk_federation_legacy_lookup.json.results
+          | selectattr(
+              'name',
+              'equalto',
+              bootstrap_controller_rhbk_federation_jt_legacy
+            )
+          | map(attribute='id')
+          | first
+        )
+        ~ '/'
+      }}
+    method: PATCH
+    body_format: json
+    body:
+      name: "{{ bootstrap_controller_rhbk_federation_jt_new }}"
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ bootstrap_controller_controller_oauthtoken
+        }
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length > 0
+        )
+        else {}
+      }}
+    url_username: >-
+      {{
+        bootstrap_controller_controller_username
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    url_password: >-
+      {{
+        bootstrap_controller_controller_password
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    force_basic_auth: >-
+      {{
+        bootstrap_controller_controller_oauthtoken
+        | default('')
+        | length == 0
+      }}
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    status_code: [200]
+  when:
+    - bootstrap_controller_rhbk_federation_rename_needed | bool
+    - >-
+      (
+        bootstrap_controller_rhbk_federation_legacy_lookup.json.results
+        | default([])
+        | selectattr(
+            'name',
+            'equalto',
+            bootstrap_controller_rhbk_federation_jt_legacy
+          )
+        | list
+        | length
+      ) > 0
+    - >-
+      (
+        bootstrap_controller_rhbk_federation_new_lookup.json.results
+        | default([])
+        | selectattr(
+            'name',
+            'equalto',
+            bootstrap_controller_rhbk_federation_jt_new
+          )
+        | list
+        | length
+      ) == 0

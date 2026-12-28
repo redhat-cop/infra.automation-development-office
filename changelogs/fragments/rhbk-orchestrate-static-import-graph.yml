@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    bootstrap_generate_playbook_repo - Seed the recursive static
+    ``import_playbook`` / ``import_tasks`` closure when an orchestration
+    parent is generated so Ansible can parse parents even when unselected
+    children are gated by ``when:``. Parse-only dependency files stay off
+    the local execution plan so disk presence does not authorize or expose
+    unselected operations.

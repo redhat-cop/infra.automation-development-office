@@ -1,0 +1,137 @@
+---
+- name: Look up existing Grafana folder by title
+  ansible.builtin.set_fact:
+    grafana_upload_dashboards_existing_folder_uid: >-
+      {{
+        grafana_upload_dashboards_folder_list.json
+        | default([])
+        | selectattr('title', 'defined')
+        | selectattr(
+            'title',
+            'equalto',
+            grafana_upload_dashboards_folder_name
+          )
+        | map(attribute='uid')
+        | list
+        | first
+        | default('')
+      }}
+  changed_when: false
+
+- name: Reuse an existing Grafana dashboard folder
+  ansible.builtin.debug:
+    msg: >-
+      Grafana folder '{{ grafana_upload_dashboards_folder_name }}'
+      already exists with uid
+      '{{ grafana_upload_dashboards_existing_folder_uid }}'.
+      Dashboard upload will reuse that folder.
+  when: (grafana_upload_dashboards_existing_folder_uid | length) > 0
+
+- name: Create missing Grafana dashboard folder
+  ansible.builtin.uri:
+    url: "{{ grafana_upload_dashboards_url }}/api/folders"
+    method: POST
+    url_username: >-
+      {{
+        grafana_upload_dashboards_user
+        if (grafana_api_key | default('') | length) == 0
+        else omit
+      }}
+    url_password: >-
+      {{
+        grafana_upload_dashboards_password
+        if (grafana_api_key | default('') | length) == 0
+        else omit
+      }}
+    force_basic_auth: "{{ (grafana_api_key | default('') | length) == 0 }}"
+    headers: >-
+      {{
+        {
+          'Authorization': 'Bearer ' ~ grafana_api_key,
+          'Content-Type': 'application/json'
+        }
+        if (grafana_api_key | default('') | length) > 0
+        else {'Content-Type': 'application/json'}
+      }}
+    body_format: json
+    body:
+      title: "{{ grafana_upload_dashboards_folder_name }}"
+      uid: "{{ grafana_upload_dashboards_folder_name }}-folder"
+    status_code: [200, 409, 412]
+    validate_certs: "{{ grafana_validate_certs | default(false) }}"
+  register: grafana_upload_dashboards_folder_create
+  when: (grafana_upload_dashboards_existing_folder_uid | length) == 0
+
+- name: Re-list Grafana folders after create or conflict
+  ansible.builtin.uri:
+    url: "{{ grafana_upload_dashboards_url }}/api/folders"
+    method: GET
+    url_username: >-
+      {{
+        grafana_upload_dashboards_user
+        if (grafana_api_key | default('') | length) == 0
+        else omit
+      }}
+    url_password: >-
+      {{
+        grafana_upload_dashboards_password
+        if (grafana_api_key | default('') | length) == 0
+        else omit
+      }}
+    force_basic_auth: "{{ (grafana_api_key | default('') | length) == 0 }}"
+    headers: >-
+      {{
+        {'Authorization': 'Bearer ' ~ grafana_api_key}
+        if (grafana_api_key | default('') | length) > 0
+        else {}
+      }}
+    status_code: [200]
+    validate_certs: "{{ grafana_validate_certs | default(false) }}"
+  register: grafana_upload_dashboards_folder_list
+  when: (grafana_upload_dashboards_existing_folder_uid | length) == 0
+
+- name: Resolve the actual Grafana folder UID
+  ansible.builtin.set_fact:
+    grafana_upload_dashboards_resolved_folder_uid: >-
+      {{
+        grafana_upload_dashboards_existing_folder_uid
+        if (grafana_upload_dashboards_existing_folder_uid | length) > 0
+        else (
+          grafana_upload_dashboards_folder_list.json
+          | default([])
+          | selectattr('title', 'defined')
+          | selectattr(
+              'title',
+              'equalto',
+              grafana_upload_dashboards_folder_name
+            )
+          | map(attribute='uid')
+          | list
+          | first
+          | default(
+              grafana_upload_dashboards_folder_create.json.uid
+              | default('')
+            )
+        )
+      }}
+  changed_when: false
+
+- name: Fail when the destination folder UID is still unknown
+  ansible.builtin.fail:
+    msg: >-
+      Grafana folder '{{ grafana_upload_dashboards_folder_name }}'
+      was not found after discover/create. Dashboard upload needs
+      the folder UID. Nothing else was changed.
+  when: (grafana_upload_dashboards_resolved_folder_uid | length) == 0
+
+- name: Record Grafana folder UID for dashboard upload
+  ansible.builtin.set_fact:
+    grafana_upload_dashboards_folder_uid_by_name: >-
+      {{
+        grafana_upload_dashboards_folder_uid_by_name
+        | combine({
+            grafana_upload_dashboards_folder_name:
+              grafana_upload_dashboards_resolved_folder_uid
+          })
+      }}
+  changed_when: false

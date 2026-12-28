@@ -55,20 +55,30 @@
 # -----------------------------
 - name: Normalize OIDC inputs from RHBK form vars
   ansible.builtin.set_fact:
-    # Prefer rhbk_* (the same connection the RHBK Client job uses). Leftover
-    # ocp_oidc_auth_rhbk_* overrides from an earlier generate must not win.
+    # When OpenShift OAuth owns the connection (focused / external Keycloak),
+    # explicit ocp_oidc_auth_rhbk_* values win over inherited rhbk_* and over
+    # the framework default realm rhlab. When RHBK is in the run, generation
+    # does not set ocp_oidc_auth_owns_connection, so RHBK's rhbk_* values win
+    # and leftover OAuth overrides from an earlier generate are ignored.
     ocp_oidc_auth_rhbk_hostname: >-
       {{
         (
-          (
-            rhbk_hostname | default(rhbk_host | default('', true), true)
-          )
+          ocp_oidc_auth_rhbk_hostname
           if (
-            (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+            (ocp_oidc_auth_owns_connection | default(false) | bool)
+            and ((ocp_oidc_auth_rhbk_hostname | default('', true) | string | trim | length) > 0)
           )
           else (
-            ocp_oidc_auth_rhbk_hostname
-            | default(hostname, true)
+            (
+              rhbk_hostname | default(rhbk_host | default('', true), true)
+            )
+            if (
+              (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+            )
+            else (
+              ocp_oidc_auth_rhbk_hostname
+              | default(hostname, true)
+            )
           )
         )
         | regex_replace('^https?://', '')
@@ -78,11 +88,18 @@
     ocp_oidc_auth_rhbk_realm: >-
       {{
         (
-          (rhbk_realm | default(ocp_rhbk_realm | default('', true), true) | string | trim)
+          (ocp_oidc_auth_rhbk_realm | default('', true) | string | trim)
           if (
-            (rhbk_realm | default(ocp_rhbk_realm | default('', true), true) | string | trim | length) > 0
+            (ocp_oidc_auth_owns_connection | default(false) | bool)
+            and ((ocp_oidc_auth_rhbk_realm | default('', true) | string | trim | length) > 0)
           )
-          else (ocp_oidc_auth_rhbk_realm | default(realm | default('', true), true) | string | trim)
+          else (
+            (rhbk_realm | default(ocp_rhbk_realm | default('', true), true) | string | trim)
+            if (
+              (rhbk_realm | default(ocp_rhbk_realm | default('', true), true) | string | trim | length) > 0
+            )
+            else (ocp_oidc_auth_rhbk_realm | default(realm | default('', true), true) | string | trim)
+          )
         )
       }}
     ocp_oidc_auth_rhbk_admin_user: >-

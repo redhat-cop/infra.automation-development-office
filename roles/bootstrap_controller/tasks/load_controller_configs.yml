@@ -95,3 +95,9 @@
       - "controller_templates={{ controller_templates | length }}"
       - "controller_workflow_job_templates={{ controller_workflow_job_templates | length }}"
       - "controller_workflows={{ controller_workflows | length }}"
+
+- name: AAP configs | Require generated job templates to use the selected execution environment
+  ansible.builtin.include_tasks: assert_managed_job_template_ee.yml
+  when:
+    - controller_templates | default([]) | length > 0
+    - not (bootstrap_controller_hub_update_collection_only | default(false) | bool)

@@ -33,6 +33,10 @@
   when: grafana_install_oidc_enabled | bool
   changed_when: false
 
+- name: Mount Grafana persistent storage before OIDC restarts Grafana
+  ansible.builtin.import_tasks: ensure-grafana-persistence.yml
+  when: grafana_install_oidc_enabled | bool
+
 - name: Build Grafana OIDC config fragment
   ansible.builtin.import_tasks: build-grafana-oidc-config.yml
   when: grafana_install_oidc_enabled | bool

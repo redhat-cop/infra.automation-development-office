@@ -88,11 +88,11 @@ def test_normalize_prefers_rhbk_hostname_over_oauth_override() -> None:
     start = text.index("Normalize OIDC inputs from RHBK form vars")
     end = text.index("\n- name:", start)
     block = text[start:end]
-    assert "if (" in block
+    assert "ocp_oidc_auth_owns_connection" in block
     assert "rhbk_hostname | default(rhbk_host" in block
-    assert "else" in block
-    assert "ocp_oidc_auth_rhbk_hostname" in block.split("else", 1)[1]
+    assert "ocp_oidc_auth_rhbk_hostname" in block
     assert "rhbk_realm | default(ocp_rhbk_realm" in block
+    assert "ocp_oidc_auth_rhbk_realm" in block
 
 
 def test_shows_effective_keycloak_target_before_contact() -> None:

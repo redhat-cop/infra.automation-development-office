@@ -40,6 +40,13 @@
     (grafana_alert_folders | default([]) | length) > 0
     or (grafana_folders | default([]) | length) > 0
 
+- name: Wait for Grafana API before alert upload
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.grafana_install
+    tasks_from: wait-grafana-api-ready.yml
+  vars:
+    grafana_install_hostname: "{{ grafana_hostname }}"
+
 - name: List Grafana datasources for alert rules
   ansible.builtin.uri:
     url: "{{ grafana_upload_alerts_url }}/api/datasources"

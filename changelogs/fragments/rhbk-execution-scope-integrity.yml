@@ -1,0 +1,25 @@
+---
+bugfixes:
+  - >-
+    rhbk - Separate Install from Day-2 configuration. Deploy RHBK no longer
+    runs realm, LDAP federation, or mapper roles. Each Preflight
+    ``component_options.rhbk`` selection maps to its dedicated playbook/JT.
+    Federation playbook no longer creates a realm unless
+    ``rhbk_federation_playbook_include_realm`` is explicitly set (legacy
+    non-Preflight compatibility). Overlay builds ``ldap_config`` only when
+    Federation is selected; vault seed no longer includes lab LDAP URLs.
+minor_changes:
+  - >-
+    rhbk - Add Without AAP orchestration playbook
+    ``ado-rhbk-orchestrate-bootstrap.yml`` that conditionally
+    ``import_playbook``s the same child playbooks Contoller JTs run, driven by
+    ``rhbk_selected_options``. Contoller continues to use ADO | RHBK Workflow.
+    Explicit empty ``component_options.rhbk: []`` authorizes no operations
+    (never invents Install); missing options remain legacy Install-only.
+    Login-events exporter runs only when
+    ``keycloak_login_events_exporter_enabled`` is explicitly true for the run
+    (stale vars cleared by overlay).
+doc_changes:
+  - >-
+    rhbk - Document Install vs Day-2 execution boundaries, federation playbook
+    compatibility flag, and Without AAP vs Using AAP orchestration parity.

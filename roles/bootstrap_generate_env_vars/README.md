@@ -53,7 +53,7 @@ Automation Development Office
 | `bootstrap_generate_env_vars_hub_force_ado_collection_update` | Forces the ADO collection publish task to overwrite an existing Hub version when Hub allows it. Default `true`. |
 | `bootstrap_generate_env_vars_hub_update_collection_only` | Publishes or updates the ADO collection in AAP Hub without generating or applying normal component bootstrap content. Default `false`. |
 | `bootstrap_generate_env_vars_hub_ado_collection_path` | Local ADO collection path used by generated hub collection vars. Default `.`. |
-| `bootstrap_generate_env_vars_aap_ee_image` | Execution environment image used when creating or updating the default AAP execution environment. Default `registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest`. |
+| `bootstrap_generate_env_vars_aap_ee_image` | Execution environment image used when creating or updating the default AAP execution environment on legacy CLI runs without `preflight_json`. Default `registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest`. Preflight generate does not create or retarget the selected job-template EE. |
 | `bootstrap_generate_env_vars_aap_deployment_version` | AAP OpenShift operator/platform version. Supported values: `2.5`, `2.6`, `2.7`; default `2.7`. |
 | `bootstrap_generate_env_vars_aap_namespace` | Namespace for the AAP operator and platform. Default `aap`. |
 | `bootstrap_generate_env_vars_aap_instance_name` | AnsibleAutomationPlatform CR name. Default `aap`. |
@@ -432,11 +432,24 @@ Grafana OIDC ``component_config.grafana.oidc.enabled: false`` is preserved.
 Overlay does not force ``enabled: true``, does not copy that Grafana client
 into ``rhbk_clients``, and does not add the ``grafana_oidc`` job template
 when the flag is explicitly off. Missing ``enabled`` with the Grafana
-``oidc`` option still defaults on. When RHBK is in the run, Grafana OIDC
-inherits hostname and realm from the RHBK component (same Keycloak as
-Client and OpenShift OAuth). Leftover ``oidc.issuer`` values are replaced
-unless ``issuer_manual`` is true. Overlay does not invent ``Dev`` or
+``oidc`` option still defaults on. Grafana OIDC inherits hostname and
+realm from saved RHBK / Keycloak configuration when the Grafana Keycloak
+mode is configured, even if RHBK is not selected for execution. Overlay
+writes supporting ``vars_rhbk.yml`` / ``vault_rhbk.yml`` for the Grafana
+OIDC job and does not add RHBK to the selected component list or create
+Keycloak clients. External Keycloak and manual issuer values are kept.
+Leftover ``oidc.issuer`` values are replaced unless ``issuer_manual`` is
+true. Overlay writes ``oidc.verify_ssl`` / ``oidc.skip_tls_verify`` from
+the Grafana OIDC TLS setting. Overlay does not invent ``Dev`` or
 ``rhlab``. Mapping method is OpenShift-only.
+
+Grafana nested credentials stay in ``vault_grafana.yml``. Overlay vaults
+``oidc.client_secret``, datasource ``bearer_token`` values, SMTP
+password, API key, admin password and Postgres password, including the
+copies under ``component_config.grafana`` and ``components_env.grafana``.
+Plaintext ``vars_grafana.yml`` keeps only ``{{ vault_grafana_* }}``
+references. Keycloak discovery administrator passwords are not written
+to ``vars_grafana.yml``.
 
 Keycloak TLS verification is on in both modes. ``verify_ssl`` is parsed
 strictly: blank or missing means on; ``true`` / ``yes`` / ``on`` / ``1`` verify;
@@ -452,6 +465,16 @@ is not turned off for an internal CA.
 Neither mode creates or changes a Keycloak client. The role only reads the client
 secret with the admin credentials, so the client must already exist in the realm.
 No ``rhbk_client`` / ``rhbk_clients`` entry is generated for OpenShift OAuth itself.
+
+Existing Keycloak certificate verification follows
+``component_config.rhbk.skip_tls_verify``. Unset or false writes
+``rhbk_verify_ssl: true``. True writes ``rhbk_verify_ssl: false``. LDAP
+Federation uses ``federation_skip_tls_verify`` and ``federation_start_tls``:
+plain ``ldap://`` stays unencrypted; LDAPS and StartTLS verify unless Skip TLS
+is set (``useTruststoreSpi: never``). IdM writes ``idm_validate_certs`` and
+``idm_dns_validate_certs`` as the inverse of
+``component_config.idm.skip_tls_verify``. These mappings apply to AAP and
+standalone bootstrap generation.
 
 Keycloak client ownership is per row in ``component_config.rhbk.clients``:
 
@@ -636,6 +659,14 @@ credential entry to `enabled: false` and `attach_to_org: false` for local Hub
 only operation. Mirror the complete dependency closure into Hub first. Existing
 JSON exports retain their explicit settings; importing an older export can
 re-enable its public source. New Preflight defaults leave public Galaxy disabled.
+
+Preflight `aap.execution_environment` is written to
+`controller_bootstrap_execution_environment_name` as given. An empty Preflight
+value is not defaulted to `ee-supported-rhel9`. Hub image name
+(`aap.hub_ee_name`) and Hub-created Controller EE name
+(`aap.hub_ee_execution_environment_name`) stay independent of that selection.
+Legacy CLI runs without `preflight_json` still default an empty prompt to
+`ee-supported-rhel9` and may create that EE.
 
 Galaxy setup (`aap.galaxy_setup_enabled`) creates and attaches Controller Galaxy
 credentials from each enabled `aap.galaxy_credentials[]` entry that has a name

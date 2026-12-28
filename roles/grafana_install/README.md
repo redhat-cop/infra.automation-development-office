@@ -1,7 +1,8 @@
 # Role: infra.automation_development_office.grafana_install
 
-Deploy Grafana on OpenShift using the Grafana Operator, including persistent storage,
-admin credentials, an optional Keycloak OIDC integration, and an OpenShift Route.
+Deploy Grafana on OpenShift using the Grafana Operator, including persistent storage
+mounted at `/var/lib/grafana`, admin credentials, an optional Keycloak OIDC
+integration, and an OpenShift Route.
 Optionally use PostgreSQL (`grafana_database_type: postgres`) instead of the default
 embedded SQLite — ADO can provision an in-cluster PostgreSQL 15 Deployment or point
 at an external database. Grafana 13.2.3 on OpenShift keeps bundled datasource
@@ -10,7 +11,8 @@ to `false`, and a leftover `copy-bundled-plugins` init container is removed.
 That stops the read-only plugin rewrite and the duplicate-plugin warnings.
 Datasource editor registration is not proven by this change. When `state: absent`,
 the role removes the Grafana custom resource, route, and any ADO-managed
-PostgreSQL resources, then waits until the Grafana CR is gone. The Deploy Grafana
+PostgreSQL resources, keeps PVC `grafana-pvc`, then waits until the Grafana
+CR is gone. The Deploy Grafana
 playbook uninstalls that instance and the operator before it deletes the
 `grafana` namespace. It does not enable `ocp_namespace` advanced CSV cleanup.
 
@@ -27,13 +29,69 @@ playbook uninstalls that instance and the operator before it deletes the
 - Namespace, OperatorGroup, and Subscription for the Grafana Operator prepared before
   this role runs when installing from scratch
 
-When `rhbk_hostname` and `rhbk_realm` are set (RHBK is in the run), Grafana
-OIDC uses that Keycloak and ignores leftover `ocp_rhbk_hostname` /
-`ocp_rhbk_realm` from an earlier generate. The play prints the effective
-hostname, realm, and client ID before it contacts Keycloak. Missing hostname,
-realm, or client ID stop the play at that point. Overlay does not invent
-`Dev` or `rhlab` when the RHBK realm is blank. Grafana OIDC without RHBK uses
-the pasted issuer and client secret.
+Grafana OIDC prefers `oidc.hostname` / `oidc.realm` from generate, then
+`rhbk_hostname` and `rhbk_realm`. Saved RHBK configuration may supply those
+values even when RHBK is not selected for the run. Leftover
+`ocp_rhbk_hostname` / `ocp_rhbk_realm` from an earlier generate do not win.
+The play prints the effective hostname, realm, and client ID before it
+contacts Keycloak. Missing hostname, realm, or client ID stop the play at
+that point. Overlay does not invent `Dev` or `rhlab` when the realm is
+blank. Manual Grafana OIDC uses the pasted issuer and client secret. TLS
+verification uses `oidc.verify_ssl` / `oidc.skip_tls_verify`. The OIDC job
+can configure an existing Grafana without reinstalling it. After a CR patch
+the role restarts Grafana pods only when the live Deployment already mounts
+`grafana-pvc`, then waits for `/api/health`. An emptyDir instance is left
+running so a config restart does not discard the current database.
+`oidc.client_secret` in generated vars is a vault reference
+(`vault_grafana_oidc_client_secret`). The OIDC playbook loads
+`vault_grafana.yml` so the role receives the resolved secret.
+Grafana requests `openid profile email groups` so `oidc.role_map` can
+assign Grafana roles from Keycloak group membership. The OIDC job
+inspects the selected Keycloak client and reports whether the realm
+`groups` client scope is already assigned. It attaches that existing
+scope only when `oidc.attach_groups_scope` is true. Default is false.
+Without that authorization the job stops with guidance when it can
+inspect the client and groups is missing. It does not create the
+Keycloak client and does not drop `groups` from the request. Manual
+OIDC can run without Keycloak administrator credentials when attach is
+not authorized.
+
+Grafana Operator v5.26 creates PVC `grafana-pvc` from
+`spec.persistentVolumeClaim` using `storage_class` and `storage_size`.
+The operator still defaults Deployment volume `grafana-data` to
+`emptyDir`. Fresh installs override that volume so `grafana-data` uses
+`grafana-pvc` and the Grafana container mounts it at `/var/lib/grafana`.
+SQLite (`grafana.db`) then survives pod replacement, OIDC, SMTP, and
+repeated install. PostgreSQL keeps the database on `grafana-postgres`;
+the Grafana data PVC still holds plugins, sessions, and local files.
+A compatible existing `grafana-pvc` is reused, including when the claim
+already contains files. An incompatible claim stops the play. ADO does
+not delete `grafana-pvc`, shrink it, or overwrite its contents.
+Install Grafana reconciles an existing instance: the operator, namespace,
+Grafana CR, PVC, and Route are reused when they already exist.
+Fresh installs mount `grafana-pvc` at `/var/lib/grafana` from the start.
+If the live Deployment already mounts that PVC, storage is left unchanged.
+If the live Deployment still uses `emptyDir`, ADO leaves the running
+instance in place. Normal installation does not inspect, copy, or remount
+emptyDir data. emptyDir-to-PVC migration is a separate storage operation.
+OIDC and SMTP patch the Grafana CR. They restart Grafana pods only when
+the data volume is already the PVC, so an emptyDir database is not
+discarded by a config restart.
+Uninstall removes the Grafana CR owner
+reference from `grafana-pvc` so deleting the CR does not
+garbage-collect the database.
+
+Grafana v5 `spec.ingress` has `metadata` and `spec` only. This role
+does not set `spec.ingress.enabled`. Exposure stays on the ADO
+OpenShift Route.
+
+The Grafana pod runs as `grafana-sa` under OpenShift `restricted-v2`.
+The operator already sets a restricted container security context and
+does not require UID 472. This role does not create privileged or
+anyuid SCC RoleBindings by default. Set
+`grafana_install_grant_elevated_scc: true` only when a PVC permission
+failure requires anyuid. privileged SCC is never granted. Existing
+RoleBindings from an earlier install are left in place.
 
 ## 📦 Role Variables
 
@@ -44,8 +102,13 @@ the pasted issuer and client secret.
 | `grafana_install_hostname` | Hostname used for the Grafana Route and server config. | ✅ | — |
 | `grafana_install_admin_user` | Grafana admin username. | ✅ | — |
 | `grafana_install_admin_password` | Grafana admin password. | ✅ | — |
-| `storage_size` | PVC size for Grafana persistence. | ✅ | — |
+| `storage_size` | PVC size for Grafana persistence (`grafana-pvc`). | ✅ | — |
 | `storage_class` | Storage class for the Grafana PVC. | ✅ | — |
+| `grafana_install_data_pvc_name` | PVC mounted as Grafana data. | ❌ | `grafana-pvc` |
+| `grafana_install_data_volume_name` | Deployment volume name overridden to the PVC. | ❌ | `grafana-data` |
+| `grafana_install_data_mount_path` | Grafana data directory. | ❌ | `/var/lib/grafana` |
+| `grafana_install_grant_elevated_scc` | When `true`, grant `grafana-sa` anyuid. Default keeps `restricted-v2`. privileged SCC is never granted. | ❌ | `false` |
+| `oidc.attach_groups_scope` | When `true`, attach the existing realm `groups` client scope to the selected Keycloak client if it is missing. Default leaves Keycloak unchanged. | ❌ | `false` |
 | `grafana_database_type` | `sqlite` (default) or `postgres`. | ❌ | `sqlite` |
 | `grafana_database_provision` | When postgres: create in-cluster PostgreSQL (default `true`). Set `false` for external DB. | ❌ | `true` |
 | `grafana_postgres_storage_class` | Storage class for ADO-managed PostgreSQL PVC (falls back to `storage_class`). | ❌ | — |
@@ -61,7 +124,7 @@ the pasted issuer and client secret.
 | `grafana_install_memory_request` | Memory request for the Grafana container. | ❌ | `512Mi` |
 | `grafana_install_memory_limit` | Memory limit for the Grafana container. | ❌ | `2Gi` |
 | `grafana_install_cpu_request` | CPU request for the Grafana container. | ❌ | `100m` |
-| `grafana_install_replicas` | Grafana CR `spec.deployment.spec.replicas`. Preflight Replicas maps to this (`grafana_replicas`). | ❌ | `1` |
+| `grafana_install_replicas` | Grafana CR `spec.deployment.spec.replicas`. Preflight Replicas maps to this (`grafana_replicas`). The role writes this value as an integer on CR create and on later replica reconciliation. | ❌ | `1` |
 | `grafana_install_readiness_timeout_seconds` | Seconds `/api/health` may take before the readiness probe fails. | ❌ | `10` |
 | `grafana_install_readiness_failure_threshold` | Consecutive readiness failures before the pod is NotReady. | ❌ | `3` |
 | `grafana_install_cr_delete_retries` | Times to wait for the Grafana CR to disappear on `state: absent`. | ❌ | `36` |
@@ -159,6 +222,10 @@ grafana_install/
 │   ├── configure-grafana-oidc.yml
 │   ├── build-grafana-oidc-config.yml
 │   ├── install-grafana-operator.yml
+│   ├── ensure-grafana-persistence.yml
+│   ├── ensure-grafana-oidc-groups-scope.yml
+│   ├── wait-grafana-api-ready.yml
+│   ├── patch-grafana-cr-config.yml
 │   ├── provision-grafana-postgres.yml
 │   ├── resolve-external-postgres.yml
 │   └── delete-grafana-operator.yml

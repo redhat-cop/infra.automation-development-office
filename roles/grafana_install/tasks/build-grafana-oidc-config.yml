@@ -25,21 +25,29 @@
       {{
         (
           (
-            rhbk_hostname | default(rhbk_host | default('', true), true)
-          )
-          if (
-            (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
-          )
-          else (
-            ocp_rhbk_hostname
-            | default(
-                (
-                  grafana_install_oidc_issuer_parsed | default('')
-                  | regex_replace('^https?://', '')
-                  | regex_replace('/realms/.*$', '')
-                ),
-                true
+            (oidc.hostname | default(oidc.keycloak_hostname | default('', true), true))
+            if (
+              (oidc.hostname | default(oidc.keycloak_hostname | default('', true), true) | string | trim | length) > 0
+            )
+            else (
+              (
+                rhbk_hostname | default(rhbk_host | default('', true), true)
               )
+              if (
+                (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+              )
+              else (
+                ocp_rhbk_hostname
+                | default(
+                    (
+                      grafana_install_oidc_issuer_parsed | default('')
+                      | regex_replace('^https?://', '')
+                      | regex_replace('/realms/.*$', '')
+                    ),
+                    true
+                  )
+              )
+            )
           )
         )
         | regex_replace('^https?://', '')
@@ -49,21 +57,25 @@
     grafana_install_oidc_secret_realm: >-
       {{
         (
-          (rhbk_realm | default('', true) | string | trim)
-          if ((rhbk_realm | default('', true) | string | trim | length) > 0)
+          (oidc.realm | default('', true) | string | trim)
+          if ((oidc.realm | default('', true) | string | trim | length) > 0)
           else (
-            ocp_rhbk_realm
-            | default(
-                (
-                  grafana_install_oidc_issuer_parsed | default('')
-                  | regex_replace('^https?://[^/]+/realms/', '')
-                  | regex_replace('/.*$', '')
-                  | regex_replace('\\?.*$', '')
-                ),
-                true
-              )
-            | string
-            | trim
+            (rhbk_realm | default('', true) | string | trim)
+            if ((rhbk_realm | default('', true) | string | trim | length) > 0)
+            else (
+              ocp_rhbk_realm
+              | default(
+                  (
+                    grafana_install_oidc_issuer_parsed | default('')
+                    | regex_replace('^https?://[^/]+/realms/', '')
+                    | regex_replace('/.*$', '')
+                    | regex_replace('\\?.*$', '')
+                  ),
+                  true
+                )
+              | string
+              | trim
+            )
           )
         )
       }}
@@ -236,6 +248,10 @@
     - grafana_install_oidc_enabled | default(false) | bool
     - grafana_install_oidc_client_secret is not defined
   no_log: true
+
+- name: Ensure the Grafana Keycloak client allows the groups scope
+  ansible.builtin.import_tasks: ensure-grafana-oidc-groups-scope.yml
+  when: grafana_install_oidc_enabled | default(false) | bool
 
 - name: Derive issuer URL for Keycloak
   ansible.builtin.set_fact:

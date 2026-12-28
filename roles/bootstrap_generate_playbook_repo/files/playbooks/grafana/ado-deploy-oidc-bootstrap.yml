@@ -33,7 +33,7 @@
                 (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                ocp_rhbk_hostname | default('', true)
               )
             )
             | regex_replace('^https?://', '')
@@ -50,7 +50,7 @@
                 (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                ocp_rhbk_hostname | default('', true)
               )
             )
             | regex_replace('^https?://', '')
@@ -69,5 +69,8 @@
             if ((rhbk_realm | default('', true) | string | trim | length) > 0)
             else (ocp_rhbk_realm | default('', true) | string | trim)
           }}
+    - name: ADO | Keep Grafana OIDC configure-only (do not inherit install scope)  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        grafana_install_scope: oidc
   roles:
     - role: infra.automation_development_office.grafana_install

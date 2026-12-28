@@ -2,10 +2,10 @@
 controller_workflow_job_templates:
   - name: ADO | RHBK Workflow
     description: >-
-      Keycloak/RHBK — deploy operator, realm, optional federation/IdP,
-      mappers, clients, then the login-events exporter. Only nodes whose
-      job templates were generated from preflight selections are kept at
-      bootstrap time.
+      Keycloak/RHBK — Install (operator/Postgres/Keycloak/TLS) is separate from
+      Day-2 realm, federation, IdP, mappers, and clients. Only nodes whose job
+      templates were generated from explicit preflight selections are kept;
+      Install never implies realm or federation.
     organization: "{{ bootstrap_controller_organization }}"
     inventory: "{{ bootstrap_controller_inventory_name }}"
     state: present
@@ -24,11 +24,12 @@ controller_workflow_job_templates:
         unified_job_template: ADO | Deploy RHBK Realm
         lookup_organization: "{{ bootstrap_controller_organization }}"
         success_nodes:
-          - RHBK 389ds Federation
+          - RHBK LDAP Federation
           - RHBK EntraID
           - RHBK Client Scopes
           - RHBK LDAP Group Mapper
           - Deploy RHBK Client
+          - RHBK Application Token Mappers
           - RHBK login events exporter
 
       - identifier: RHBK Client Scopes
@@ -37,13 +38,11 @@ controller_workflow_job_templates:
         success_nodes:
           - Deploy RHBK Client
 
-      - identifier: RHBK 389ds Federation
-        unified_job_template: ADO | RHBK 389ds Federation
+      - identifier: RHBK LDAP Federation
+        unified_job_template: ADO | RHBK LDAP Federation
         lookup_organization: "{{ bootstrap_controller_organization }}"
         success_nodes:
           - RHBK LDAP Group Mapper
-          - RHBK Client Scopes
-          - Deploy RHBK Client
 
       - identifier: RHBK EntraID
         unified_job_template: ADO | RHBK EntraID
@@ -61,6 +60,13 @@ controller_workflow_job_templates:
 
       - identifier: Deploy RHBK Client
         unified_job_template: ADO | Deploy RHBK Client
+        lookup_organization: "{{ bootstrap_controller_organization }}"
+        all_parents_must_converge: true
+        success_nodes:
+          - RHBK Application Token Mappers
+
+      - identifier: RHBK Application Token Mappers
+        unified_job_template: ADO | RHBK Application Token Mappers
         lookup_organization: "{{ bootstrap_controller_organization }}"
         all_parents_must_converge: true
 

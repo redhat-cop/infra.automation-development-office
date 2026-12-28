@@ -1,0 +1,8 @@
+---
+bugfixes:
+  - >-
+    ocp_acs - After creating Central, poll CR status conditions and fail
+    immediately when the operator reports a terminal condition such as
+    ``Tainted=True``, ``UnsafeRBAC``, or ``Irreconcilable=True``. A blocked
+    RHACS 5.0.2 reconciliation no longer surfaces only as an empty
+    ``central-db`` pod query.

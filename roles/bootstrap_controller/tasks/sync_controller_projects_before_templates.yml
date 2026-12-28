@@ -9,6 +9,11 @@
       - "controller_templates={{ controller_templates | default([]) | length }}"
       - "controller_workflow_job_templates={{ controller_workflow_job_templates | default([]) | length }}"
 
+# Opt-in Controller Git TLS (AWX_TASK_ENV). Independent of Preflight Git TLS.
+- name: AAP 2.5+ | Apply or report Controller Git TLS environment
+  ansible.builtin.include_tasks: controller_git_tls_env.yml
+  when: controller_projects | default([]) | length > 0
+
 # Create/update projects separately so we can force sync before job templates.
 # Never sync during project create: Contoller runs install_collections then and
 # fails hard if Hub does not yet have infra.automation_development_office (or Hub update was skipped).
@@ -213,6 +218,38 @@
     - bootstrap_controller_project_sync_failures | default([]) | length > 0
     - item.id is defined
 
+- name: AAP 2.5+ | Collect project sync failure text for diagnostics
+  ansible.builtin.set_fact:
+    bootstrap_controller_project_sync_failure_text: >-
+      {{
+        (
+          bootstrap_controller_project_sync_stdout.results
+          | default([])
+          | map(attribute='content')
+          | list
+          | join('\n')
+        )
+        ~ '\n'
+        ~ (
+          bootstrap_controller_project_sync_failures
+          | default([])
+          | map(attribute='msg')
+          | list
+          | join('\n')
+        )
+      }}
+
+- name: AAP 2.5+ | Detect certificate failures in project sync stdout
+  ansible.builtin.set_fact:
+    bootstrap_controller_project_sync_ssl_failure: >-
+      {{
+        bootstrap_controller_project_sync_failure_text
+        | default('')
+        | regex_search('(?i)SSL certificate problem|certificate verify failed|self-signed certificate|unable to get local issuer certificate')
+        | default('', true)
+        | length > 0
+      }}
+
 - name: AAP 2.5+ | Fail with actionable project sync guidance
   ansible.builtin.fail:
     msg: >-
@@ -237,6 +274,17 @@
         | list
         | join(', ')
       }}.
+      {% if bootstrap_controller_project_sync_ssl_failure | default(false) | bool %}
+      Certificate failure detected during Controller git ls-remote / project update.
+      Preflight Git skip TLS (git.skip_tls_verify) only affects Preflight clone/push —
+      it does not change Controller project synchronization.
+      Preferred fix: trust the Git server CA on Controller (AAP Operator
+      bundle_cacert_secret / custom CA).
+      Lab-only alternative: enable the explicit Controller Git TLS bypass in
+      Preflight Git Configuration (git.controller_skip_tls_verify) when Using AAP;
+      that merges GIT_SSL_NO_VERIFY into Controller-wide AWX_TASK_ENV and must be
+      reviewed before run. Do not raise aap.project_sync_timeout for certificate errors.
+      {% else %}
       If status is pending, the sync may still be running in AAP — wait for
       {{
         bootstrap_controller_project_sync_failures
@@ -246,6 +294,7 @@
       }}
       to finish, then re-run bootstrap or increase
       aap.project_sync_timeout in preflight JSON (default 600).
+      {% endif %}
       For Bitbucket Server, set preflight git.username (account name) and
       git.token (HTTP access token); Controller Source Control credentials
       use basic auth, not OAuth2 or Bearer headers.

@@ -1,0 +1,138 @@
+---
+# After Controller apply, confirm each managed job template uses the selected
+# execution environment. Unmanaged templates are not queried.
+
+- name: AAP | Resolve selected job template execution environment for verify
+  ansible.builtin.set_fact:
+    bootstrap_controller_selected_ee_name: >-
+      {{
+        (
+          (
+            bootstrap_controller_execution_environment_name
+            | default('', true)
+            | string
+            | trim
+          )
+          or (
+            controller_bootstrap_execution_environment_name
+            | default('', true)
+            | string
+            | trim
+          )
+        )
+      }}
+    bootstrap_controller_jt_ee_verify_mismatches: []
+
+- name: AAP | Look up managed job template after apply
+  ansible.builtin.uri:
+    url: >-
+      {{
+        (
+          bootstrap_controller_aap_api_url
+          | default(controller_hostname | default(''))
+        )
+        ~ (
+          bootstrap_controller_aap_effective_api_path
+          | default('/api/controller/v2')
+        )
+        ~ '/job_templates/?name='
+        ~ (item.name | urlencode)
+        ~ '&page_size=10'
+      }}
+    method: GET
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ bootstrap_controller_controller_oauthtoken
+        }
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length > 0
+        )
+        else {}
+      }}
+    url_username: >-
+      {{
+        bootstrap_controller_controller_username
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    url_password: >-
+      {{
+        bootstrap_controller_controller_password
+        if (
+          bootstrap_controller_controller_oauthtoken
+          | default('')
+          | length == 0
+        )
+        else omit
+      }}
+    force_basic_auth: >-
+      {{
+        bootstrap_controller_controller_oauthtoken
+        | default('')
+        | length == 0
+      }}
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    return_content: true
+    status_code: [200]
+  loop: "{{ controller_templates | default([]) }}"
+  loop_control:
+    label: "{{ item.name | default('job template') }}"
+  register: bootstrap_controller_jt_ee_verify_lookup
+  when:
+    - controller_templates | default([]) | length > 0
+    - bootstrap_controller_selected_ee_name | length > 0
+
+- name: AAP | Record managed job templates whose Controller EE does not match
+  ansible.builtin.set_fact:
+    bootstrap_controller_jt_ee_verify_mismatches: >-
+      {{
+        (bootstrap_controller_jt_ee_verify_mismatches | default([]))
+        + [item.item.name ~ ' uses ' ~ (found_ee | default('(missing)'))]
+      }}
+  vars:
+    found_rows: >-
+      {{
+        (item.json.results | default([]))
+        | selectattr('name', 'defined')
+        | selectattr('name', 'equalto', item.item.name)
+        | list
+      }}
+    found_ee: >-
+      {{
+        (
+          found_rows
+          | first
+          | default({})
+        ).summary_fields.execution_environment.name
+        | default(
+            (found_rows | first | default({})).execution_environment
+            | default(''),
+            true
+          )
+      }}
+  loop: "{{ bootstrap_controller_jt_ee_verify_lookup.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.name | default('job template') }}"
+  when:
+    - bootstrap_controller_jt_ee_verify_lookup is defined
+    - bootstrap_controller_jt_ee_verify_lookup is not skipped
+    - found_rows | length == 0
+      or (found_ee | string | trim) != bootstrap_controller_selected_ee_name
+
+- name: AAP | Fail when Controller job template EE does not match the selection
+  ansible.builtin.fail:
+    msg: >-
+      Controller job templates do not use the selected execution environment
+      '{{ bootstrap_controller_selected_ee_name }}':
+      {{ bootstrap_controller_jt_ee_verify_mismatches | join('; ') }}.
+      Fix the selection or regenerate/apply managed job templates, then retry.
+  when:
+    - bootstrap_controller_jt_ee_verify_mismatches | default([]) | length > 0

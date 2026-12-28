@@ -1,0 +1,43 @@
+---
+- name: Assert and verify managed job template execution environments
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bootstrap_controller_execution_environment_name: >-
+      {{ lookup('ansible.builtin.env', 'ADO_TEST_SELECTED_EE') }}
+    bootstrap_controller_organization: DEV
+    bootstrap_controller_aap_api_url: >-
+      {{ lookup('ansible.builtin.env', 'ADO_MOCK_CONTROLLER_URL') }}
+    bootstrap_controller_aap_effective_api_path: /api/controller/v2
+    bootstrap_controller_controller_oauthtoken: oauth-token
+    controller_validate_certs: false
+    controller_templates: >-
+      {{
+        (
+          lookup(
+            'ansible.builtin.file',
+            lookup('ansible.builtin.env', 'ADO_TEST_JT_FILE')
+          ) | from_yaml
+        ).controller_templates
+      }}
+  tasks:
+    - name: Require generated YAML to use the selected EE
+      ansible.builtin.include_tasks: >-
+        {{
+          lookup('ansible.builtin.env', 'ADO_BOOTSTRAP_CONTROLLER_TASKS')
+          ~ '/assert_managed_job_template_ee.yml'
+        }}
+
+    - name: Verify Controller job templates use the selected EE
+      ansible.builtin.include_tasks: >-
+        {{
+          lookup('ansible.builtin.env', 'ADO_BOOTSTRAP_CONTROLLER_TASKS')
+          ~ '/verify_managed_job_template_ee.yml'
+        }}
+      when:
+        - >-
+          (
+            lookup('ansible.builtin.env', 'ADO_TEST_VERIFY_CONTROLLER')
+            | default('1')
+          ) == '1'

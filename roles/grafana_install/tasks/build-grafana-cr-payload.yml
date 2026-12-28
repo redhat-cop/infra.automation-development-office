@@ -1,0 +1,25 @@
+---
+# yamllint disable rule:line-length
+# Build Grafana CR deployment fragments with integer replicas.
+# ansible-core 2.16 keeps a quoted "{{ n | int }}" mapping value as a
+# string, and the Grafana CRD then rejects spec.deployment.spec.replicas
+# with HTTP 422. from_yaml keeps replicas as an integer on ansible-core
+# 2.16 and on newer control nodes. Create and replica reconciliation
+# both consume these facts so AAP and Without AAP submit the same types.
+
+- name: Build Grafana CR integer replicas payload
+  vars:
+    grafana_install_cr_replicas_int: >-
+      {{ grafana_install_replicas | default(grafana_replicas | default(1)) | int }}
+    grafana_install_cr_replicas_yaml: |
+      replicas: {{ grafana_install_cr_replicas_int }}
+    grafana_install_cr_deployment_yaml: |
+      replicas: {{ grafana_install_cr_replicas_int }}
+      strategy:
+        type: Recreate
+      template:
+        spec: {{ grafana_install_cr_pod_spec | default({}) | to_json }}
+  ansible.builtin.set_fact:
+    grafana_install_cr_replicas_spec: "{{ grafana_install_cr_replicas_yaml | from_yaml }}"
+    grafana_install_cr_deployment_spec: "{{ grafana_install_cr_deployment_yaml | from_yaml }}"
+  changed_when: false

@@ -44,7 +44,7 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_admin_user` | GitLab DB/Postgres admin username. Default: `admin`. |
 | `gitlab_install_admin_password` | GitLab DB/Postgres admin password. **Required when `state` is `present`.** |
 | `gitlab_install_root_password` | GitLab root (web UI) password. **Required when `state` is `present`.** |
-| `gitlab_install_chart_version` | GitLab chart version for the operator CR. Default: `10.3.2`. |
+| `gitlab_install_chart_version` | GitLab chart version for the operator CR. Default: `auto`. Automatic mode selects the newest version supported by the installed GitLab Operator. An explicit version is validated before dependencies are created. An existing GitLab keeps its installed chart version. |
 | `gitlab_install_database_provision` | Provision ADO-managed PostgreSQL (`gitlab-postgresql`). Default: `true`. Set `false` and set `gitlab_install_postgres_host` for an external database. |
 | `gitlab_install_postgres_image` | PostgreSQL container image. Default: `registry.redhat.io/rhel9/postgresql-15:latest`. |
 | `gitlab_install_postgres_storage_size` | PVC size for dedicated PostgreSQL. Default: `10Gi`. |
@@ -120,7 +120,9 @@ gitlab_install_root_password: !vault |
 ### Behavior Notes
 
 - All referenced secrets and config are created before the Custom Resource.
-- The chart version defaults to a supported version (`10.3.2`). Override with `gitlab_install_chart_version` if needed.
+- After the operator is ready, and before PostgreSQL, Redis, or object storage are created, the role resolves `gitlab_install_chart_version`. `auto` reads the supported versions from the GitLab admission webhook with a server-side dry run. The CRD schema does not list those versions. Discovery uses the configured OpenShift API and does not require public internet access.
+- An explicit chart version must be one the installed operator supports. If discovery cannot determine the supported versions, the role fails instead of guessing.
+- An existing GitLab custom resource keeps its installed chart version. ADO does not upgrade or downgrade that instance during install.
 - Chart 10+ always uses dedicated PostgreSQL. New installs get a Grafana-style RHEL PostgreSQL Deployment; an existing `gitlab-postgresql` StatefulSet is left in place.
 - The operator CR is updated if settings change.
 - Passwords are **never logged** (`no_log: true`).
@@ -175,6 +177,7 @@ gitlab_install/
 │   ├── delete-gitlab-operator.yml
 │   ├── install-gitlab-external-deps.yml
 │   ├── install-gitlab-operator.yml
+│   ├── resolve-gitlab-chart-version.yml
 │   ├── provision-gitlab-postgres.yml
 │   ├── recover-stuck-pods.yml
 │   └── main.yml
@@ -185,4 +188,4 @@ gitlab_install/
     └── main.yml
 ```
 
-The default chart is 10.3.2. Match `gitlab_install_chart_version` to a version supported by the installed GitLab Operator; existing explicit chart selections remain authoritative.
+The default chart version is `auto`. The role selects a version supported by the installed GitLab Operator. An explicit `gitlab_install_chart_version` remains authoritative only when that operator supports it. An installed GitLab keeps its current chart version.

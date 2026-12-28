@@ -1,0 +1,10 @@
+---
+bugfixes:
+  - rhbk_manage_federation - Preserve Keycloak default LDAP user mappers by
+    setting ``remove_unspecified_mappers`` to false, restore missing required
+    defaults on new and existing providers, and verify mapper readiness after
+    federation. Optional ``rhbk_federation_verify_sync`` now fails when
+    Keycloak reports failed user imports even if the HTTP status succeeded.
+  - rhbk_setup_mapper - Reconcile required default LDAP user mappers when
+    ``ldap_user_mappers`` is empty, keep custom and group mappers, and create
+    later mappers even when an earlier mapper already exists.

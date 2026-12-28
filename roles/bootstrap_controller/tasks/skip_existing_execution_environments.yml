@@ -9,9 +9,13 @@
     url: >-
       {{
         (bootstrap_controller_aap_api_url | default(''))
-        ~ (bootstrap_controller_aap_effective_api_path | default('/api/controller/v2'))
+        ~ (
+            bootstrap_controller_aap_effective_api_path
+            | default('/api/controller/v2')
+          )
         ~ '/execution_environments/?name='
         ~ (item.name | urlencode)
+        ~ '&page_size=50'
       }}
     method: GET
     headers: >-
@@ -70,26 +74,44 @@
   ansible.builtin.set_fact:
     bootstrap_controller_existing_ee_names: []
 
-- name: AAP | Record EEs that already exist or cannot be changed
+- name: AAP | Record existing org, global, or unchangeable EEs
   ansible.builtin.set_fact:
     bootstrap_controller_existing_ee_names: >-
-      {{
-        (bootstrap_controller_existing_ee_names | default([]))
-        + [item.item.name]
-      }}
-  loop: "{{ bootstrap_controller_ee_lookup.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item.name | default('ee') }}"
-  when:
-    - item.item.name | default('') | length > 0
-    - >-
-      (item.status | default(0) | int == 403)
-      or (
-        (item.status | default(0) | int == 200)
-        and ((item.json.count | default(0) | int) > 0)
-      )
+      {%- set default_org = bootstrap_controller_organization
+            | default(controller_bootstrap_organization | default(''))
+            | string | trim -%}
+      {%- set ns = namespace(names=[]) -%}
+      {%- for item in bootstrap_controller_ee_lookup.results | default([]) -%}
+        {%- set wanted = item.item.name | default('') | string | trim -%}
+        {%- set wanted_org = item.item.organization
+              | default(default_org) | string | trim -%}
+        {%- if wanted -%}
+          {%- if (item.status | default(0) | int) == 403 -%}
+            {%- set ns.names = ns.names + [wanted] -%}
+          {%- elif (item.status | default(0) | int) == 200 -%}
+            {%- for row in item.json.results | default([]) -%}
+              {%- if (row.name | default('') | string) == wanted -%}
+                {%- set orgn = '' -%}
+                {%- if row.summary_fields is defined
+                      and row.summary_fields.organization is defined
+                      and row.summary_fields.organization.name is defined -%}
+                  {%- set orgn = row.summary_fields.organization.name
+                        | string | trim -%}
+                {%- elif row.organization is string -%}
+                  {%- set orgn = row.organization | string | trim -%}
+                {%- endif -%}
+                {%- if orgn == '' or wanted_org == '' or orgn == wanted_org -%}
+                  {%- set ns.names = ns.names + [wanted] -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.names | unique | list }}
+  when: bootstrap_controller_ee_lookup.results | default([]) | length > 0
 
-- name: AAP | Drop existing execution environments from the create/update list  # noqa: var-naming[no-role-prefix]
+- name: AAP | Drop existing EEs from create/update list
   ansible.builtin.set_fact:
     controller_execution_environments: >-
       {{

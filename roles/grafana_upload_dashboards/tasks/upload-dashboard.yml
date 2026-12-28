@@ -46,11 +46,13 @@
           )
         )
         else (
-          (
+          grafana_upload_dashboards_folder_uid_by_name[
             grafana_dashboard_item.folder
-            | default(grafana_folder | default('Openshift'))
-          )
-          ~ '-folder'
+            | default('')
+            | string
+            | trim
+          ]
+          | default('')
         )
       }}
     # Grafana dashboard uid / k8s metadata.name max is 40 chars.
@@ -105,6 +107,19 @@
       contains_old_regex: "{{ 'Openshift-(Prod|Dev)' in (grafana_upload_dashboards_one_json | to_json) }}"
       contains_datasource_var: "{{ '${datasource}' in (grafana_upload_dashboards_one_json | to_json) }}"
       contains_new_regex: "{{ 'OpenshiftProd(Infra)' in (grafana_upload_dashboards_one_json | to_json) }}"
+      folder_uid: "{{ grafana_upload_dashboards_one_folder_uid }}"
+
+- name: Fail when a named dashboard folder UID was not resolved
+  ansible.builtin.fail:
+    msg: >-
+      Dashboard '{{ grafana_dashboard_item.name | default('') }}'
+      needs Grafana folder
+      '{{ grafana_dashboard_item.folder | default('') }}',
+      but no folder UID was resolved. Configure Dashboards
+      discovers or creates that folder before upload.
+  when:
+    - not (grafana_upload_dashboards_one_is_root | bool)
+    - (grafana_upload_dashboards_one_folder_uid | length) == 0
 
 - name: Import classic Grafana dashboard (/api/dashboards/db)
   ansible.builtin.uri:

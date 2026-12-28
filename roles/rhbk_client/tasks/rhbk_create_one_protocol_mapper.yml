@@ -1,0 +1,26 @@
+---
+# yamllint disable rule:line-length
+# rhbk_protocol_mapper is already translated to the native Keycloak schema.
+- name: Create client protocol mapper ({{ rhbk_protocol_mapper.name }})
+  ansible.builtin.uri:
+    url: "{{ rhbk_client_mappers_api }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ rhbk_client_mapper_auth.json.access_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      name: "{{ rhbk_protocol_mapper.name }}"
+      protocol: "{{ rhbk_protocol_mapper.protocol | default('openid-connect') }}"
+      protocolMapper: "{{ rhbk_protocol_mapper.protocolMapper }}"
+      config: "{{ rhbk_protocol_mapper.config }}"
+    status_code:
+      - 201
+      - 409
+    validate_certs: "{{ rhbk_verify_ssl }}"
+  when: >-
+    (rhbk_protocol_mapper.name | default('') | string)
+    not in (
+      rhbk_client_existing_protocol_mappers.json | default([])
+      | map(attribute='name') | list
+    )

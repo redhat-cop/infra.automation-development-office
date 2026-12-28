@@ -1,0 +1,8 @@
+---
+minor_changes:
+  - >-
+    grafana_install - Grafana OIDC can reuse saved RHBK / Keycloak hostname,
+    realm, administrator credentials and TLS settings even when RHBK is not
+    selected for the run. Manual issuer and client secret remain available.
+    Overlay writes the Grafana OIDC TLS flags onto oidc.verify_ssl so the
+    Grafana job uses the same verification choice as discovery.

@@ -1,4 +1,5 @@
 ---
+# yamllint disable rule:line-length
 - name: ADO | Deploy and Configure ACS
   hosts: localhost
   gather_facts: false
@@ -28,6 +29,15 @@
     - role: infra.automation_development_office.ocp_operator_subscription
       vars:
         name_space: '{{ bootstrap_generate_playbook_repo_operator_namespace }}'
+    # CSV and operator Deployment live in the subscription namespace, not stackrox.
+    # operator_name / operator_source come from resolved component vars so a custom
+    # namespace or disconnected catalog (mirrored operator_source) stay in effect.
+    - role: infra.automation_development_office.ocp_wait_operator
+      vars:
+        name_space: '{{ bootstrap_generate_playbook_repo_operator_namespace }}'
+        operator_namespace: '{{ operator_namespace | default(bootstrap_generate_playbook_repo_operator_namespace) }}'
+        operator_subscription_namespace: '{{ operator_subscription_namespace | default(bootstrap_generate_playbook_repo_operator_namespace) }}'
+        operator_name: '{{ operator_name | default(''rhacs-operator'') }}'
     - role: infra.automation_development_office.ocp_acs
     - role: infra.automation_development_office.ocp_wait_pods
       vars:

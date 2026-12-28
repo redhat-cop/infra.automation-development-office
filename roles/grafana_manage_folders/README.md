@@ -1,6 +1,7 @@
 # Role: infra.automation_development_office.grafana_manage_folders
 
 Grafana Manage Folders automation role. Primary tasks include: Create/Update a Folder in Grafana; Normalize grafana_manage_folders variables; Create grafana folder.
+The role waits for Grafana `/api/health` before folder API calls. A health timeout still fails the play.
 
 ## Role Author
 

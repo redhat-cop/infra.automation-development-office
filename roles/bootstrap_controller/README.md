@@ -45,7 +45,7 @@ Automation Development Office
 | `bootstrap_controller_idm_inventory_name` | IDM server inventory used by IDM server, replica, DNS, topology, sudo, and server settings job templates. |
 | `bootstrap_controller_satellite_inventory_name` | Satellite server inventory used by Satellite install, configure, and OIDC job templates. Content-view uses the local bootstrap inventory. |
 | `bootstrap_controller_project_name` | Default project assigned to generated job templates. |
-| `bootstrap_controller_execution_environment_name` | Default execution environment assigned to generated job templates. |
+| `bootstrap_controller_execution_environment_name` | Execution environment assigned to generated job templates. Preflight `aap.execution_environment` is authoritative. A blank Preflight selection is not replaced with `ee-supported-rhel9`. |
 | `bootstrap_controller_controller_organizations` | Organization names to ensure. Existing orgs are left unchanged; AAP 2.5+ returns 400 if an org is PATCHed. |
 | `bootstrap_controller_controller_credentials` | Credential definitions to create or update. |
 | `bootstrap_controller_controller_projects` | Project definitions to create or update. |
@@ -63,6 +63,7 @@ Automation Development Office
 | `bootstrap_controller_credential_retry_delay` | Seconds between credential create retries. Defaults to `10`. |
 | `bootstrap_controller_project_retries` | Extra attempts for one project when the Controller gateway returns 504. Defaults to `4`. |
 | `bootstrap_controller_project_retry_delay` | Seconds between project create retries. Defaults to `10`. |
+| `bootstrap_controller_git_skip_tls_verify` | When `true`, GET Contoller jobs settings, validate HTTP 200 and a dictionary-shaped `AWX_TASK_ENV`, merge `GIT_SSL_NO_VERIFY=true` without clearing unrelated keys, PATCH only when needed, and verify the PATCH response before reporting success. Fail with actionable guidance when requested bypass cannot be applied. Defaults to `false` (never mutates Contoller settings). Set only from Preflight `git.controller_skip_tls_verify` — never from Preflight `git.skip_tls_verify`. Prefer trusting the Git CA via the AAP Operator `bundle_cacert_secret`. |
 | `bootstrap_controller_host_retries` | Extra attempts for one host when the Controller gateway returns 504. Defaults to `4`. |
 | `bootstrap_controller_host_retry_delay` | Seconds between host create retries. Defaults to `10`. |
 | `bootstrap_controller_group_retries` | Extra attempts for one group when the Controller gateway returns 504. Defaults to `4`. |
@@ -73,12 +74,37 @@ Automation Development Office
 | `bootstrap_controller_hub_pub_exist_repos` | Hub content repos treated as already installed (`validated`, `published`, `rh-certified`). |
 | `bootstrap_controller_hub_exist_check_retries` | Retries for Hub skip-if-exists GETs when the route returns 502/503/504. Default `8`. |
 | `bootstrap_controller_hub_exist_check_delay` | Seconds between skip-if-exists retries. Default `15`. |
-| `bootstrap_controller_hub_reserved_namespaces` | Namespaces that additional-collection publish must never create (upload only if the namespace already exists). Defaults to ``redhat``. Manifest entries may set ``hub_publish_repository: rh-certified`` for those collections. |
+| `bootstrap_controller_hub_reserved_namespaces` | Optional namespaces that must not be auto-created (default empty). Empty allows disconnected Hub to create ``redhat`` and import local certified tarballs into ``rh-certified``. Manifest entries may set ``hub_publish_repository: rh-certified``. |
 | `bootstrap_controller_hub_publish_verify_retries` | Pulp import/promote poll retries. Defaults to `60` (~10m with delay `10`). |
 | `bootstrap_controller_hub_publish_large_bytes` | Tarball size threshold for the large-collection wait path. Defaults to `30000000`. |
 | `bootstrap_controller_hub_publish_large_verify_retries` | Pulp poll retries for large tarballs. Defaults to `120` (~20m). |
+| `bootstrap_controller_hub_ee_force_push` | When `true`, always upload the Hub EE image even if an equivalent image is already present. Defaults to `false`. |
 | `bootstrap_controller_hub_ee_skopeo_retry_times` | skopeo `--retry-times` for Hub EE push. Defaults to `8`. |
 | `bootstrap_controller_hub_ee_push_retries` | Ansible retries around Hub EE skopeo push (502/gateway flakes). Defaults to `5`. |
+
+Selecting an existing Controller execution environment for job templates is
+independent of Hub EE publication. Preflight generate does not create or
+retarget the selected EE. Hub publication may create or update
+`hub_ee_execution_environment_name` when that option is enabled. Managed job
+template YAML is stamped with the selected EE even when general job-template
+overwrite is disabled; unrelated template fields stay in place. Apply fails
+when generated YAML or the Controller job template still references a
+different EE. Hub-only runs do not regenerate or apply component job
+templates. EE lookup prefers a global EE or an EE in the selected
+organization and rejects a same-name EE that belongs only to another
+organization.
+
+Hub EE Contoller objects (Container Registry credential and execution environment)
+and Galaxy credential attach use Contoller API Basic or Bearer URI calls so
+administrator-only authentication works on AAP 2.7 when the legacy token mint
+endpoint is absent. OAuth Bearer auth remains supported when a token is provided.
+Hub EE upload is skipped only when skopeo inspect shows matching layer digests,
+architecture/OS, and runtime image configuration (Env, Cmd, Entrypoint, User,
+and related fields). Archive vs registry manifest digests are not compared.
+Credential URI updates never replace stored passwords with empty or Contoller-masked
+values. Remaining ``ansible.controller`` dispatch paths that may still mint tokens
+on AAP 2.7 are tracked in
+``docs/technical-debt/aap27-controller-token-endpoint.md``.
 
 Galaxy credential apply (`apply_galaxy_hub_credentials.yml`) runs when preflight
 `aap.galaxy_setup_enabled` is true, including hub-only / AAP-tabs-only runs.

@@ -36,6 +36,9 @@
       There is no default root password. Set it in the bootstrap (preflight
       component_config.gitlab.root_password) so it reaches gitlab_root_password.
 
+- name: Resolve the GitLab chart version before creating dependencies
+  ansible.builtin.import_tasks: resolve-gitlab-chart-version.yml
+
 - name: Create GitLab TLS Secret
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
@@ -86,7 +89,7 @@
         namespace: "{{ name_space }}"
       spec:
         chart:
-          version: "{{ gitlab_install_chart_version | default('10.3.2') }}"
+          version: "{{ gitlab_install_chart_version }}"
         certmanager:
           install: false
         gitlab:

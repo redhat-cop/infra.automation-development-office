@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    ocp_acs / ACS deploy - Wait for the RHACS operator CSV and Deployment
+    (``ocp_wait_operator``) and for ``centrals.platform.stackrox.io`` to be
+    Established with ``platform.stackrox.io/v1alpha1`` served before creating
+    the Central CR. A fresh install no longer fails with
+    ``Failed to find exact match for platform.stackrox.io/v1alpha1.Central``
+    while OLM is still installing the operator.

@@ -143,6 +143,41 @@ def is_day2_helper(path, title=''):
     return 'enable-realm' in blob
 
 
+def is_rhbk_orchestrate(path, title=''):
+    """Without AAP parent playbook (Contoller uses RHBK Workflow instead)."""
+    blob = f'{path} {title}'.lower()
+    return 'ado-rhbk-orchestrate' in blob
+
+
+def is_grafana_orchestrate(path, title=''):
+    """Without AAP parent playbook (Contoller uses Grafana Workflow instead)."""
+    blob = f'{path} {title}'.lower()
+    return 'ado-grafana-orchestrate' in blob
+
+
+def is_grafana_legacy_bootstrap(path, title=''):
+    """Full-stack CLI convenience playbook; not the Without AAP runner default."""
+    blob = f'{path} {title}'.lower()
+    return path.replace('\\', '/').endswith('playbooks/grafana/ado-deploy-bootstrap.yml')
+
+
+def _is_runnable_play(play):
+    """True when a YAML document is an executable play (not a task-file fragment).
+
+    Ansible accepts both short-form ``import_playbook`` and the FQCN
+    ``ansible.builtin.import_playbook``. Supporting task files (no hosts /
+    import) must stay excluded from the local execution plan.
+    """
+    return isinstance(play, dict) and any(
+        key in play
+        for key in (
+            'hosts',
+            'import_playbook',
+            'ansible.builtin.import_playbook',
+        )
+    )
+
+
 def build(repo, catalogue, controller, environment):
     edges, _names = build_edges(controller)
     templates = {}
@@ -161,9 +196,12 @@ def build(repo, catalogue, controller, environment):
         plays = load(source)
         # Supporting task files are generated too, but must never be executed.
         if not isinstance(plays, list) or not all(
-            isinstance(p, dict) and ('hosts' in p or 'import_playbook' in p)
-            for p in plays
+            _is_runnable_play(p) for p in plays
         ):
+            continue
+        # Collection CLI keeps the full-stack Grafana playbook. Preflight
+        # never offers it as a selectable execution step.
+        if is_grafana_legacy_bootstrap(path):
             continue
         template = templates.get(path, {})
         # Local / no-AAP runs already have form intent in generated group_vars.
@@ -188,6 +226,46 @@ def build(repo, catalogue, controller, environment):
             and not unsupported
             and not is_day2_helper(path, title)
         )
+        reason = ''
+        if is_day2_helper(path, title):
+            reason = (
+                'Day-2 helper (realm already created/enabled by Deploy RHBK Realm). '
+                'Select only when fixing a disabled realm.'
+            )
+        elif is_rhbk_orchestrate(path, title):
+            title = template.get('name') or 'ADO | RHBK Orchestrate (Without AAP)'
+            reason = (
+                'Without AAP orchestration parent — imports selected RHBK child '
+                'playbooks (same children Contoller JTs run). Contoller uses '
+                'ADO | RHBK Workflow instead of this file.'
+            )
+        elif is_grafana_orchestrate(path, title):
+            title = 'Grafana'
+            reason = (
+                'Runs the Grafana operations selected in Step 4, in the same '
+                'order as Using AAP.'
+            )
+        grafana_step4_titles = {
+            'playbooks/grafana/ado-deploy-install-bootstrap.yml': 'Install Grafana',
+            'playbooks/grafana/ado-install-grafana-standalone-bootstrap.yml': (
+                'Install Grafana Standalone'
+            ),
+            'playbooks/grafana/ado-deploy-oidc-bootstrap.yml': 'Configure OIDC',
+            'playbooks/grafana/ado-deploy-email-bootstrap.yml': 'Configure Email',
+            'playbooks/grafana/ado-deploy-datasource-bootstrap.yml': (
+                'Configure Datasources'
+            ),
+            'playbooks/grafana/ado-deploy-folders-bootstrap.yml': 'Configure Folders',
+            'playbooks/grafana/ado-deploy-dashboards-bootstrap.yml': (
+                'Configure Dashboards'
+            ),
+            'playbooks/grafana/ado-deploy-alerts-bootstrap.yml': 'Configure Alerts',
+            'playbooks/grafana/ado-create-custom-route.yml': (
+                'Deploy Grafana Alternate Route'
+            ),
+        }
+        if path.replace('\\', '/') in grafana_step4_titles:
+            title = grafana_step4_titles[path.replace('\\', '/')]
         steps.append({
             'id': path,
             'playbook': path,
@@ -197,14 +275,9 @@ def build(repo, catalogue, controller, environment):
             'fields': fields,
             'extra_vars': extra,
             'available': not unsupported,
-            'reason': (
-                'Day-2 helper (realm already created/enabled by Deploy RHBK / '
-                'Deploy RHBK Realm). Select only when fixing a disabled realm.'
-                if is_day2_helper(path, title) else ''
-            ),
+            'reason': reason,
             'depends_on': sorted(edges.get(path, set())),
         })
-
     # Topological order from workflow edges; catalog order breaks ties.
     remaining = list(steps)
     ordered = []

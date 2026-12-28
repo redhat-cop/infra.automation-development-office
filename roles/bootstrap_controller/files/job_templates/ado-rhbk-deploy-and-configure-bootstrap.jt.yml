@@ -1,7 +1,9 @@
 ---
 controller_templates:
   - name: ADO | Deploy RHBK
-    description: Bootstrap - Deploy and configure RHBK
+    description: >-
+      Bootstrap - Install RHBK only (operator, PostgreSQL, Keycloak, TLS).
+      Realm, federation, clients, and mappers are separate job templates.
     organization: '{{ bootstrap_controller_organization }}'
     playbook: playbooks/rhbk/ado-deploy-and-configure-bootstrap.yml
     inventory: '{{ bootstrap_controller_inventory_name }}'

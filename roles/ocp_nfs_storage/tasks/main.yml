@@ -38,6 +38,9 @@
         )
       }}
 
+- name: NFS CSI | Materialize kubeconfig for Helm when using host + token
+  ansible.builtin.include_tasks: prepare_kubeconfig.yml
+
 - name: NFS CSI | Assert NFS server and share are set
   ansible.builtin.assert:
     that:
@@ -91,56 +94,73 @@
       with the collection, set ocp_nfs_storage_chart_path, or set
       ocp_nfs_storage_use_bundled_chart=false to use the GitHub helm repo.
 
-- name: NFS CSI | Ensure Helm repo for csi-driver-nfs is present
-  when: not (ocp_nfs_storage__use_local_chart | bool)
-  kubernetes.core.helm_repository:
-    name: "{{ ocp_nfs_storage_helm_repo_name }}"
-    repo_url: "{{ ocp_nfs_storage_helm_repo_url }}"
+- name: NFS CSI | Build Helm process environment
+  ansible.builtin.set_fact:
+    # Override ambient KUBECONFIG (for example Preflight /tmp/kube/config) so
+    # the helm CLI cannot fail on an unreadable mount when host+token was given.
+    ocp_nfs_storage_helm_environment: >-
+      {{
+        {
+          'KUBECONFIG': ocp_nfs_storage_k8s_auth.kubeconfig,
+          'K8S_AUTH_KUBECONFIG': ocp_nfs_storage_k8s_auth.kubeconfig
+        }
+        if (ocp_nfs_storage_k8s_auth.kubeconfig | default('') | length > 0)
+        else {}
+      }}
 
-- name: NFS CSI | Install csi-driver-nfs with Helm (local chart)
-  when: ocp_nfs_storage__use_local_chart | bool
-  kubernetes.core.helm:
-    name: "{{ ocp_nfs_storage_helm_release }}"
-    chart_ref: "{{ ocp_nfs_storage__chart_ref }}"
-    create_namespace: true
-    namespace: "{{ ocp_nfs_storage_namespace }}"
-    host: "{{ ocp_nfs_storage_k8s_auth.host | default(omit) }}"
-    api_key: "{{ ocp_nfs_storage_k8s_auth.api_key | default(omit) }}"
-    kubeconfig: "{{ ocp_nfs_storage_k8s_auth.kubeconfig | default(omit) }}"
-    validate_certs: "{{ ocp_nfs_storage_k8s_auth.validate_certs | default(omit) }}"
-    values:
-      controller:
-        runOnControlPlane: true
-        replicas: 2
-        strategyType: RollingUpdate
-      externalSnapshotter:
-        enabled: true
-        customResourceDefinitions:
-          enabled: false
-  register: ocp_nfs_storage_helm_local
+- name: NFS CSI | Install driver with Helm
+  environment: "{{ ocp_nfs_storage_helm_environment }}"
+  block:
+    - name: NFS CSI | Ensure Helm repo for csi-driver-nfs is present
+      when: not (ocp_nfs_storage__use_local_chart | bool)
+      kubernetes.core.helm_repository:
+        name: "{{ ocp_nfs_storage_helm_repo_name }}"
+        repo_url: "{{ ocp_nfs_storage_helm_repo_url }}"
 
-- name: NFS CSI | Install csi-driver-nfs with Helm (remote repo)
-  when: not (ocp_nfs_storage__use_local_chart | bool)
-  kubernetes.core.helm:
-    name: "{{ ocp_nfs_storage_helm_release }}"
-    chart_ref: csi-driver-nfs/csi-driver-nfs
-    chart_version: "{{ ocp_nfs_storage_driver_version }}"
-    create_namespace: true
-    namespace: "{{ ocp_nfs_storage_namespace }}"
-    host: "{{ ocp_nfs_storage_k8s_auth.host | default(omit) }}"
-    api_key: "{{ ocp_nfs_storage_k8s_auth.api_key | default(omit) }}"
-    kubeconfig: "{{ ocp_nfs_storage_k8s_auth.kubeconfig | default(omit) }}"
-    validate_certs: "{{ ocp_nfs_storage_k8s_auth.validate_certs | default(omit) }}"
-    values:
-      controller:
-        runOnControlPlane: true
-        replicas: 2
-        strategyType: RollingUpdate
-      externalSnapshotter:
-        enabled: true
-        customResourceDefinitions:
-          enabled: false
-  register: ocp_nfs_storage_helm_remote
+    - name: NFS CSI | Install csi-driver-nfs with Helm (local chart)
+      when: ocp_nfs_storage__use_local_chart | bool
+      kubernetes.core.helm:
+        name: "{{ ocp_nfs_storage_helm_release }}"
+        chart_ref: "{{ ocp_nfs_storage__chart_ref }}"
+        create_namespace: true
+        namespace: "{{ ocp_nfs_storage_namespace }}"
+        host: "{{ ocp_nfs_storage_k8s_auth.host | default(omit) }}"
+        api_key: "{{ ocp_nfs_storage_k8s_auth.api_key | default(omit) }}"
+        kubeconfig: "{{ ocp_nfs_storage_k8s_auth.kubeconfig | default(omit) }}"
+        validate_certs: "{{ ocp_nfs_storage_k8s_auth.validate_certs | default(omit) }}"
+        values:
+          controller:
+            runOnControlPlane: true
+            replicas: 2
+            strategyType: RollingUpdate
+          externalSnapshotter:
+            enabled: true
+            customResourceDefinitions:
+              enabled: false
+      register: ocp_nfs_storage_helm_local
+
+    - name: NFS CSI | Install csi-driver-nfs with Helm (remote repo)
+      when: not (ocp_nfs_storage__use_local_chart | bool)
+      kubernetes.core.helm:
+        name: "{{ ocp_nfs_storage_helm_release }}"
+        chart_ref: csi-driver-nfs/csi-driver-nfs
+        chart_version: "{{ ocp_nfs_storage_driver_version }}"
+        create_namespace: true
+        namespace: "{{ ocp_nfs_storage_namespace }}"
+        host: "{{ ocp_nfs_storage_k8s_auth.host | default(omit) }}"
+        api_key: "{{ ocp_nfs_storage_k8s_auth.api_key | default(omit) }}"
+        kubeconfig: "{{ ocp_nfs_storage_k8s_auth.kubeconfig | default(omit) }}"
+        validate_certs: "{{ ocp_nfs_storage_k8s_auth.validate_certs | default(omit) }}"
+        values:
+          controller:
+            runOnControlPlane: true
+            replicas: 2
+            strategyType: RollingUpdate
+          externalSnapshotter:
+            enabled: true
+            customResourceDefinitions:
+              enabled: false
+      register: ocp_nfs_storage_helm_remote
 
 - name: NFS CSI | Assign privileged SCC to csi-nfs-node-sa
   kubernetes.core.k8s:

@@ -34,6 +34,14 @@
       or grafana_admin_password.
   when: (grafana_manage_folders_list | length) > 0
 
+- name: Wait for Grafana API before folder changes
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.grafana_install
+    tasks_from: wait-grafana-api-ready.yml
+  vars:
+    grafana_install_hostname: "{{ grafana_hostname }}"
+  when: (grafana_manage_folders_list | length) > 0
+
 - name: Create each Grafana folder
   ansible.builtin.include_tasks: grafana-manage-folder.yml
   loop: "{{ grafana_manage_folders_list }}"

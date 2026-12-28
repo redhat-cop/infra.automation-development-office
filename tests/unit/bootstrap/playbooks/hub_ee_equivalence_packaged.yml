@@ -1,0 +1,40 @@
+---
+# yamllint disable rule:line-length
+# Packaged-collection runtime coverage for Hub EE image equivalence.
+# Invoked by test_hub_ee_equivalence_packaged_ansible.py — installs the built
+# collection into an isolated COLLECTIONS_PATH and exercises real Ansible
+# filter plugin discovery (not a direct Python import).
+- name: Hub EE equivalence via installed collection
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ado_bc_tasks: >-
+      {{
+        lookup('env', 'ADO_PACKAGED_BC_TASKS')
+      }}
+    bootstrap_controller_hub_ee_force_push: >-
+      {{ lookup('env', 'ADO_HUB_EE_FORCE') | default('0', true) | bool }}
+    bootstrap_controller_hub_ee_cli: "{{ lookup('env', 'ADO_FAKE_SKOPEO') }}"
+    bootstrap_controller_hub_ee_skopeo_src: "docker-archive:/tmp/ado-ee-packaged-test.docker.tar"
+    bootstrap_controller_hub_ee_dest_image: "hub.example.invalid/ado-ee:latest"
+    controller_username: admin
+    controller_password: "{{ lookup('env', 'ADO_HUB_EE_PASSWORD') | default('registry-secret', true) }}"
+    controller_oauthtoken: ""
+    controller_validate_certs: false
+  tasks:
+    - name: Run packaged equivalence tasks
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/check_hub_ee_image_equivalence.yml"
+
+    - name: Persist decision for the Python harness
+      ansible.builtin.copy:
+        dest: "{{ lookup('env', 'ADO_HUB_EE_RESULT_JSON') }}"
+        content: >-
+          {{
+            {
+              'skip_upload': bootstrap_controller_hub_ee_skip_upload | default(false) | bool,
+              'upload_reason': bootstrap_controller_hub_ee_upload_reason | default(''),
+              'dest_kind': bootstrap_controller_hub_ee_dest_inspect_kind | default(''),
+              'images_match': bootstrap_controller_hub_ee_images_match | default(false) | bool
+            } | to_nice_json
+          }}

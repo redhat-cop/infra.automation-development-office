@@ -1,0 +1,85 @@
+---
+# yamllint disable rule:line-length
+# Without AAP analogue to Contoller workflow ``ADO | Grafana Workflow``.
+#
+# Architecture (one automation, two orchestrators):
+#   Using AAP:    Workflow Template → Job Templates → child playbooks → roles
+#   Without AAP:  this playbook     → import_playbook children → same roles
+#
+# Children stay independently executable for Day 2 (OIDC-only, datasource-only, …).
+# This parent must NOT include roles directly — only conditional imports.
+#
+# Selection contract (authoritative):
+#   grafana_selected_options — list from Preflight ``component_options.grafana``
+#   (written to vars_grafana.yml by overlay; also passable via -e).
+# Never infer operations from populated config, vault, or collection defaults.
+#
+# Failure: a failed child stops subsequent imports (Ansible default).
+# Variable / vault: each child loads its own vars_files; CLI -e env=… propagates.
+#
+# Contoller does not run this file — AAP uses the Grafana Workflow of individual JTs.
+# Legacy ``ado-deploy-bootstrap.yml`` remains a full-stack CLI entry point and is
+# not imported here.
+- name: ADO | Load Grafana selected operations
+  hosts: localhost
+  gather_facts: false
+  vars:
+    grafana_orchestrate_env: "{{ env | default('dev') }}"
+    grafana_orchestrate_vars_file: >-
+      {{ playbook_dir }}/../../group_vars/all/{{ grafana_orchestrate_env }}/vars_grafana.yml
+  tasks:
+    - name: Read generated Grafana vars when present
+      ansible.builtin.include_vars:
+        file: "{{ grafana_orchestrate_vars_file }}"
+        name: grafana_orchestrate_loaded_vars
+      when: grafana_orchestrate_vars_file is file
+
+    - name: Resolve Grafana selected operations
+      ansible.builtin.set_fact:
+        grafana_selected_options: >-
+          {{
+            grafana_selected_options
+            | default(
+                (grafana_orchestrate_loaded_vars | default({})).grafana_selected_options
+                | default([])
+              )
+            | map('string')
+            | list
+          }}
+      changed_when: false
+
+- name: Deploy Grafana (Install)
+  ansible.builtin.import_playbook: ado-deploy-install-bootstrap.yml
+  when: "'install' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Install Grafana Standalone (RHEL)
+  ansible.builtin.import_playbook: ado-install-grafana-standalone-bootstrap.yml
+  when: "'standalone' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Configure Grafana OIDC
+  ansible.builtin.import_playbook: ado-deploy-oidc-bootstrap.yml
+  when: "'oidc' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Configure Grafana email/SMTP
+  ansible.builtin.import_playbook: ado-deploy-email-bootstrap.yml
+  when: "'email' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Configure Grafana datasources
+  ansible.builtin.import_playbook: ado-deploy-datasource-bootstrap.yml
+  when: "'datasources' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Configure Grafana folders
+  ansible.builtin.import_playbook: ado-deploy-folders-bootstrap.yml
+  when: "'folders' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Upload Grafana dashboards
+  ansible.builtin.import_playbook: ado-deploy-dashboards-bootstrap.yml
+  when: "'dashboards' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Upload Grafana alerts
+  ansible.builtin.import_playbook: ado-deploy-alerts-bootstrap.yml
+  when: "'alerts' in (grafana_selected_options | default([]) | map('string') | list)"
+
+- name: Create Grafana alternate route
+  ansible.builtin.import_playbook: ado-create-custom-route.yml
+  when: "'alternate_route' in (grafana_selected_options | default([]) | map('string') | list)"

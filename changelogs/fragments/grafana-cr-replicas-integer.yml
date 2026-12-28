@@ -1,0 +1,7 @@
+---
+bugfixes:
+  - >-
+    grafana_install - Write Grafana CR ``spec.deployment.spec.replicas`` as a
+    JSON integer on create and on replica reconciliation. Quoted Jinja mapping
+    values became strings on ansible-core 2.16 and the Grafana CRD rejected
+    the object with HTTP 422. Replica count remains configurable.

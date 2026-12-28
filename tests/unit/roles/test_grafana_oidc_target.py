@@ -15,7 +15,9 @@ PLAYBOOK = (
 
 def test_role_prefers_rhbk_hostname_over_leftover_ocp_rhbk() -> None:
     text = BUILD.read_text(encoding="utf-8")
+    assert "oidc.hostname" in text
     assert "rhbk_hostname | default(rhbk_host" in text
+    assert text.index("oidc.hostname") < text.index("rhbk_hostname | default(rhbk_host")
     assert text.index("rhbk_hostname | default(rhbk_host") < text.index(
         "ocp_rhbk_hostname"
     )
@@ -99,5 +101,6 @@ def test_playbook_prefers_rhbk_hostname_and_does_not_invent_rhlab() -> None:
     assert "default('rhlab'" not in text
     assert "default('keycloak.'" not in text
     assert text.index("rhbk_hostname | default(rhbk_host") < text.index(
-        "ocp_rhbk_hostname | default(hostname"
+        "ocp_rhbk_hostname | default('', true)"
     )
+    assert "ocp_rhbk_hostname | default(hostname" not in text

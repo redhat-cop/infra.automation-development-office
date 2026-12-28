@@ -9,6 +9,9 @@
       }}
   changed_when: false
 
+- name: Mount Grafana persistent storage before SMTP restarts Grafana
+  ansible.builtin.import_tasks: ensure-grafana-persistence.yml
+
 - name: Build Grafana SMTP config fragment
   ansible.builtin.import_tasks: build-grafana-email-config.yml
 

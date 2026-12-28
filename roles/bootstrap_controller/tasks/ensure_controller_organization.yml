@@ -165,16 +165,70 @@
       }}
   when: bootstrap_controller_ensure_org_lookup is defined
 
-- name: Ensure organization | Create when missing
-  ansible.controller.organization:
-    name: "{{ bootstrap_controller_ensure_org_name }}"
-    state: present
-    controller_host: "{{ controller_host | default(vault_controller_hostname) }}"
-    controller_oauthtoken: "{{ controller_oauthtoken | default(vault_controller_oauthtoken | default(omit)) }}"
-    controller_username: "{{ controller_username | default(vault_controller_username | default(omit)) }}"
-    controller_password: "{{ controller_password | default(vault_controller_password | default(omit)) }}"
+# Create via Contoller API with Basic/Bearer — avoid the ansible.controller
+# organization module when admin-only auth is in use (AAP 2.7 has no
+# /api/controller/v2/tokens/).
+- name: Ensure organization | Create when missing (Contoller API)
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_ensure_org_api_url
+        ~ bootstrap_controller_ensure_org_api_path
+        ~ '/organizations/'
+      }}
+    method: POST
+    body_format: json
+    body:
+      name: "{{ bootstrap_controller_ensure_org_name }}"
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+        }
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) > 0
+        else {}
+      }}
+    url_username: >-
+      {{
+        controller_username | default(vault_controller_username | default(omit), true)
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) == 0
+        else omit
+      }}
+    url_password: >-
+      {{
+        controller_password | default(vault_controller_password | default(omit), true)
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) == 0
+        else omit
+      }}
+    force_basic_auth: true
     validate_certs: "{{ controller_validate_certs | default(false) }}"
-    request_timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [201, 200, 400]
   register: bootstrap_controller_ensure_org_create
   failed_when: false
   when:
@@ -183,30 +237,137 @@
     - bootstrap_controller_ensure_org_lookup_ok | bool
       or (bootstrap_controller_ensure_org_lookup is skipped)
 
-- name: Ensure organization | Treat already-exists create as success
+- name: Ensure organization | Re-lookup after create attempt
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_ensure_org_api_url
+        ~ bootstrap_controller_ensure_org_api_path
+        ~ '/organizations/?name='
+        ~ (bootstrap_controller_ensure_org_name | urlencode)
+      }}
+    method: GET
+    headers: >-
+      {{
+        {
+          'Authorization':
+          'Bearer ' ~ (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+        }
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) > 0
+        else {}
+      }}
+    url_username: >-
+      {{
+        controller_username | default(vault_controller_username | default(omit), true)
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) == 0
+        else omit
+      }}
+    url_password: >-
+      {{
+        controller_password | default(vault_controller_password | default(omit), true)
+        if (
+          (
+            controller_oauthtoken
+            | default(vault_controller_oauthtoken | default(''), true)
+          )
+          | string
+          | length
+        ) == 0
+        else omit
+      }}
+    force_basic_auth: true
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 401, 403, 404]
+  register: bootstrap_controller_ensure_org_relookup
+  failed_when: false
+  when:
+    - bootstrap_controller_ensure_org_name | length > 0
+    - not (bootstrap_controller_ensure_org_exists | bool)
+    - bootstrap_controller_ensure_org_create is defined
+    - bootstrap_controller_ensure_org_create is not skipped
+
+- name: Ensure organization | Record create / confirm result (never mask failures)
   ansible.builtin.set_fact:
+    bootstrap_controller_ensure_org_exists: >-
+      {{
+        (bootstrap_controller_ensure_org_exists | bool)
+        or (
+          (bootstrap_controller_ensure_org_relookup.status | default(0) | int) == 200
+          and (
+            (bootstrap_controller_ensure_org_relookup.json.count | default(0) | int) > 0
+            or (
+              bootstrap_controller_ensure_org_relookup.json.results
+              | default([])
+              | selectattr('name', 'defined')
+              | selectattr('name', 'equalto', bootstrap_controller_ensure_org_name)
+              | list
+              | length
+            ) > 0
+          )
+        )
+        or (
+          bootstrap_controller_ensure_org_create is defined
+          and bootstrap_controller_ensure_org_create is not skipped
+          and (bootstrap_controller_ensure_org_create.status | default(0) | int) in [200, 201]
+        )
+      }}
     bootstrap_controller_ensure_org_ok: >-
       {{
         (bootstrap_controller_ensure_org_exists | bool)
         or (
           bootstrap_controller_ensure_org_create is defined
           and bootstrap_controller_ensure_org_create is not skipped
-          and not (bootstrap_controller_ensure_org_create.failed | default(false) | bool)
+          and (bootstrap_controller_ensure_org_create.status | default(0) | int) in [200, 201]
         )
         or (
           bootstrap_controller_ensure_org_create is defined
           and bootstrap_controller_ensure_org_create is not skipped
+          and (bootstrap_controller_ensure_org_create.status | default(0) | int) == 400
           and (
-            'already exist' in (bootstrap_controller_ensure_org_create.msg | default('') | lower)
-            or 'already exists' in (bootstrap_controller_ensure_org_create.msg | default('') | lower)
-            or 'unique' in (bootstrap_controller_ensure_org_create.msg | default('') | lower)
+            'already exist' in (
+              bootstrap_controller_ensure_org_create.json | default({}) | string | lower
+            )
+            or 'unique' in (
+              bootstrap_controller_ensure_org_create.json | default({}) | string | lower
+            )
+          )
+          and (
+            (bootstrap_controller_ensure_org_relookup.status | default(0) | int) == 200
+            and (
+              (bootstrap_controller_ensure_org_relookup.json.count | default(0) | int) > 0
+            )
           )
         )
       }}
     bootstrap_controller_ensure_org_msg: >-
       {{
-        bootstrap_controller_ensure_org_create.msg
-        | default(bootstrap_controller_ensure_org_msg | default(''))
+        (
+          'created HTTP '
+          ~ (bootstrap_controller_ensure_org_create.status | default('?') | string)
+        )
+        if (
+          bootstrap_controller_ensure_org_create is defined
+          and bootstrap_controller_ensure_org_create is not skipped
+        )
+        else (bootstrap_controller_ensure_org_msg | default(''))
       }}
   when: bootstrap_controller_ensure_org_name | length > 0
 

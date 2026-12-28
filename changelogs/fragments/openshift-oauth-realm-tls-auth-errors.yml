@@ -1,0 +1,4 @@
+---
+bugfixes:
+  - bootstrap_generate_env_vars - Focused and external OpenShift OAuth now write the resolved Keycloak realm onto ``rhbk_realm`` so the registry default ``rhlab`` cannot override an explicit OAuth realm such as ``rhdev``.
+  - ocp_oidc_auth - Prefer explicit OpenShift OAuth realm and hostname when OAuth owns the Keycloak connection, and report HTTP 401/403 during CA discovery as credential or permission failures instead of a missing certificate.

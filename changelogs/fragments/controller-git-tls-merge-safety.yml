@@ -1,0 +1,8 @@
+---
+bugfixes:
+  - bootstrap_controller - Harden Controller Git TLS AWX_TASK_ENV merge to
+    require HTTP 200 and a dictionary-shaped AWX_TASK_ENV before any PATCH,
+    never assume an empty environment after a failed or malformed GET, skip
+    unnecessary PATCH when bypass is already set, verify the PATCH response,
+    and fail with actionable guidance when requested bypass cannot be applied.
+    Bypass off still never mutates Controller settings.

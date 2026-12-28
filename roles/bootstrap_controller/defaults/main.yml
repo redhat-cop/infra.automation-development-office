@@ -92,9 +92,13 @@ bootstrap_controller_hub_pub_exist_repos:
   - validated
   - published
   - rh-certified
-# Private Hub reserves these; do not create or upload into them.
-bootstrap_controller_hub_reserved_namespaces:
-  - redhat
+# Optional namespaces that must not be auto-created. Empty by default so a
+# clean disconnected Hub can create ``redhat`` and import local certified
+# tarballs into ``rh-certified`` (RH disconnected import: create namespace,
+# then upload). Operators who want the old never-create policy can set
+# ``['redhat']``; those collections then report incomplete until the
+# namespace exists out-of-band.
+bootstrap_controller_hub_reserved_namespaces: []
 bootstrap_controller_hub_hostname: ""
 bootstrap_controller_hub_push_ee: false
 bootstrap_controller_hub_ee_source_image: ""
@@ -105,6 +109,8 @@ bootstrap_controller_hub_ee_pull: false
 bootstrap_controller_hub_ee_create_execution_environment: true
 bootstrap_controller_hub_ee_execution_environment_name: ""
 bootstrap_controller_hub_ee_description: ""
+# When true, always upload even if Hub already has an equivalent image.
+bootstrap_controller_hub_ee_force_push: false
 # skopeo copy retries (Hub registry 502 / gateway flakes during layer upload).
 bootstrap_controller_hub_ee_skopeo_retry_times: 8
 bootstrap_controller_hub_ee_skopeo_retry_delay: 15s
@@ -119,6 +125,11 @@ bootstrap_controller_hub_force_ado_collection_update: false
 bootstrap_controller_hub_update_collection_only: false
 bootstrap_controller_ignore_galaxy_cert: false
 ansible_dispatch_ignore_galaxy_cert: false
+# Opt-in only. When true, merge GIT_SSL_NO_VERIFY=true into Controller
+# AWX_TASK_ENV (Controller-wide job environment). Never inherited from
+# Preflight git.skip_tls_verify. Prefer trusting the Git CA via
+# bundle_cacert_secret for production.
+bootstrap_controller_git_skip_tls_verify: false
 # When true: only generate group_vars (vars/vault) and optionally git-push them.
 # Skips playbook regeneration and Contoller object apply.
 bootstrap_controller_vars_only: false

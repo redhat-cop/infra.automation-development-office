@@ -1,0 +1,18 @@
+---
+bugfixes:
+  - >-
+    grafana - Preflight no longer offers the full-stack CLI playbook
+    ``ado-deploy-bootstrap.yml``. Selected Step 4 operations run through the
+    generated Grafana execution plan. Collection CLI can still run the
+    full-stack playbook.
+  - >-
+    grafana_install - Install Grafana reconciles an existing instance.
+    Existing operator, namespace, Grafana CR, PVC, and Route are reused.
+    A restarting Grafana pod is waited on. Existing installs are not treated
+    as failures.
+  - >-
+    grafana_install - When Grafana still stores data on ``emptyDir``, ADO
+    copies that data onto PVC ``grafana-pvc``, verifies it, remounts
+    ``/var/lib/grafana``, and waits for the API. SQLite and WAL files are
+    included. Interrupted copies resume. The PVC is never deleted and
+    unrelated PVC contents are not overwritten.

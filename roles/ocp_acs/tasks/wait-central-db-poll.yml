@@ -1,0 +1,200 @@
+---
+# yamllint disable rule:line-length
+# One poll of Central status and central-db readiness.
+# Progressing/Reconciling is normal. Tainted, UnsafeRBAC, and
+# Irreconcilable=True are terminal. Do not use Jinja namespace().
+# Later loop iterations skip once Ready or a terminal condition is known.
+# include_tasks loop 'when' does not see facts set inside the include.
+
+- name: Read Central custom resource status
+  kubernetes.core.k8s_info:
+    api_version: "{{ ocp_acs_central_api_group | default('platform.stackrox.io') }}/{{ ocp_acs_central_api_version | default('v1alpha1') }}"
+    kind: Central
+    name: "{{ ocp_acs_central_name }}"
+    namespace: "{{ ocp_acs_namespace }}"
+  register: ocp_acs_central_cr
+  failed_when: false
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Record Central status conditions
+  ansible.builtin.set_fact:
+    ocp_acs_central_conditions: >-
+      {{
+        (
+          (
+            (ocp_acs_central_cr.resources | default([]) | first)
+            | default({}, true)
+          ).status
+          | default({}, true)
+        ).conditions
+        | default([])
+      }}
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+    - (ocp_acs_central_cr.resources | default([]) | length) > 0
+
+- name: Clear Central status conditions when the CR is not readable yet
+  ansible.builtin.set_fact:
+    ocp_acs_central_conditions: []
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+    - (ocp_acs_central_cr.resources | default([]) | length) == 0
+
+- name: Classify Central reconciliation conditions
+  ansible.builtin.set_fact:
+    ocp_acs_central_tainted: >-
+      {{
+        (
+          ocp_acs_central_conditions | default([])
+          | selectattr('type', 'defined')
+          | selectattr('type', 'equalto', 'Tainted')
+          | selectattr('status', 'defined')
+          | selectattr('status', 'equalto', 'True')
+          | list
+          | length
+        ) > 0
+      }}
+    ocp_acs_central_irreconcilable: >-
+      {{
+        (
+          ocp_acs_central_conditions | default([])
+          | selectattr('type', 'defined')
+          | selectattr('type', 'equalto', 'Irreconcilable')
+          | selectattr('status', 'defined')
+          | selectattr('status', 'equalto', 'True')
+          | list
+          | length
+        ) > 0
+      }}
+    ocp_acs_central_unsafe_rbac: >-
+      {{
+        (
+          ocp_acs_central_conditions | default([])
+          | selectattr('reason', 'defined')
+          | selectattr('reason', 'equalto', 'UnsafeRBAC')
+          | selectattr('status', 'defined')
+          | selectattr('status', 'equalto', 'True')
+          | list
+          | length
+        ) > 0
+      }}
+    ocp_acs_central_progressing: >-
+      {{
+        (
+          ocp_acs_central_conditions | default([])
+          | selectattr('type', 'defined')
+          | selectattr('type', 'equalto', 'Progressing')
+          | selectattr('status', 'defined')
+          | selectattr('status', 'equalto', 'True')
+          | list
+          | length
+        ) > 0
+      }}
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Collect terminal Central conditions
+  ansible.builtin.set_fact:
+    ocp_acs_central_terminal_conditions: >-
+      {{
+        (
+          (
+            ocp_acs_central_conditions | default([])
+            | selectattr('type', 'defined')
+            | selectattr('type', 'equalto', 'Tainted')
+            | selectattr('status', 'defined')
+            | selectattr('status', 'equalto', 'True')
+            | list
+          )
+          + (
+            ocp_acs_central_conditions | default([])
+            | selectattr('type', 'defined')
+            | selectattr('type', 'equalto', 'Irreconcilable')
+            | selectattr('status', 'defined')
+            | selectattr('status', 'equalto', 'True')
+            | list
+          )
+          + (
+            ocp_acs_central_conditions | default([])
+            | selectattr('reason', 'defined')
+            | selectattr('reason', 'equalto', 'UnsafeRBAC')
+            | selectattr('status', 'defined')
+            | selectattr('status', 'equalto', 'True')
+            | list
+          )
+        )
+        | unique
+        | list
+      }}
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Mark Central reconciliation as terminal or still in progress
+  ansible.builtin.set_fact:
+    ocp_acs_central_terminal_failure: >-
+      {{
+        (ocp_acs_central_tainted | bool)
+        or (ocp_acs_central_irreconcilable | bool)
+        or (ocp_acs_central_unsafe_rbac | bool)
+      }}
+    ocp_acs_central_terminal_message: >-
+      {{
+        ocp_acs_central_terminal_conditions
+        | default([])
+        | map(attribute='message', default='')
+        | map('string')
+        | reject('equalto', '')
+        | list
+        | join(' ')
+      }}
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Read central-db pods
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ ocp_acs_namespace }}"
+    label_selectors:
+      - app=central-db
+  register: ocp_acs_central_db_pods
+  failed_when: false
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Record whether central-db is Ready
+  ansible.builtin.set_fact:
+    ocp_acs_central_db_ready: >-
+      {{
+        (ocp_acs_central_db_pods.resources | default([]) | length > 0)
+        and (
+          (
+            ocp_acs_central_db_pods.resources[0].status.conditions
+            | default([])
+            | selectattr('type', 'equalto', 'Ready')
+            | selectattr('status', 'equalto', 'True')
+            | list
+            | length
+          ) > 0
+        )
+      }}
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+
+- name: Pause before the next Central reconciliation poll
+  ansible.builtin.pause:
+    seconds: "{{ ocp_acs_wait_delay | default(10) | int }}"
+  when:
+    - not (ocp_acs_central_db_ready | default(false) | bool)
+    - not (ocp_acs_central_terminal_failure | default(false) | bool)
+    - (ocp_acs_central_wait_index | default(0) | int)
+      < (ocp_acs_wait_retries | default(18) | int)

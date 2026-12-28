@@ -1,0 +1,14 @@
+---
+minor_changes:
+  - >-
+    rhbk_client - Application Token Mappers can add OIDC protocol mappers to an
+    existing client without creating the client. Supported mapper types are
+    group membership, user property, user attribute, and hardcoded claim.
+  - >-
+    bootstrap_generate_env_vars - Map Preflight LDAP Group Mapping, Shared
+    Client Scope protocol-mapper, Identity Provider, and Application Token
+    Mapper fields onto the collection variables those roles already consume.
+bugfixes:
+  - >-
+    bootstrap_controller - Application Token Mappers now has its own job
+    template and no longer runs the LDAP Group Mapper playbook.

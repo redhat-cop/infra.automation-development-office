@@ -3,6 +3,9 @@
 Creates Grafana Prometheus datasources via the Grafana HTTP API
 (`community.grafana.grafana_datasource`), after ensuring an OpenShift
 ServiceAccount token Secret (or using an explicit remote bearer token).
+The role waits for Grafana `/api/health` before calling the API, so a
+datasource job started just after an OIDC or SMTP restart does not fail on
+a temporary HTTP 503. A health timeout still fails the play.
 Also imports datasource JSON from optional `grafana_datasource_sources`
 (git or path), same pattern as dashboard folders.
 
@@ -35,7 +38,7 @@ Automation Development Office.
 | --- | --- |
 | `name` | Grafana datasource name (`Openshift-Prod`, `Openshift-Dev`, …). |
 | `prometheus_url` | Optional absolute Prometheus URL (skips Route discovery). |
-| `bearer_token` | Optional bearer token (skips SA token Secret). |
+| `bearer_token` | Optional bearer token (skips SA token Secret). Generate stores a supplied token as `{{ vault_grafana_ds_<n>_bearer_token }}` in `vault_grafana.yml`. |
 | `bearer_token_secret` | Optional `{name, namespace, key}` to read the token from a Kubernetes Secret. |
 | `prometheus_route_name` / `prometheus_route_namespace` | Route overrides (default `thanos-querier` / `openshift-monitoring`). |
 

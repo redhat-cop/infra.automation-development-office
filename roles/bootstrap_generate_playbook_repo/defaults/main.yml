@@ -462,6 +462,14 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     category: platform
     app: grafana
 
+  # Without AAP orchestration parent (import_playbook children). Not a Contoller JT —
+  # Contoller uses ADO | Grafana Workflow of individual job templates instead.
+  - src: grafana/ado-grafana-orchestrate-bootstrap.yml
+    dest: playbooks/grafana/ado-grafana-orchestrate-bootstrap.yml
+    target_platform: openshift
+    category: platform
+    app: grafana_orchestrate
+
   - src: grafana/ado-deploy-datasource-bootstrap.yml
     dest: playbooks/grafana/ado-deploy-datasource-bootstrap.yml
     target_platform: openshift
@@ -774,6 +782,14 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     category: platform
     app: rhbk
 
+  # Without AAP orchestration parent (import_playbook children). Not a Contoller JT —
+  # Contoller uses ADO | RHBK Workflow of individual job templates instead.
+  - src: rhbk/ado-rhbk-orchestrate-bootstrap.yml
+    dest: playbooks/rhbk/ado-rhbk-orchestrate-bootstrap.yml
+    target_platform: openshift
+    category: platform
+    app: rhbk_orchestrate
+
   - src: rhbk/ado-install-rhbk-standalone-bootstrap.yml
     dest: playbooks/rhbk/ado-install-rhbk-standalone-bootstrap.yml
     target_platform: linux
@@ -829,6 +845,12 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     target_platform: openshift
     category: platform
     app: rhbk_mapper
+
+  - src: rhbk/ado-manage-application-token-mappers-bootstrap.yml
+    dest: playbooks/rhbk/ado-manage-application-token-mappers-bootstrap.yml
+    target_platform: openshift
+    category: platform
+    app: rhbk_client_mappers
 
   - src: rhbk/ado-rhbk-login-events-exporter-bootstrap.yml
     dest: playbooks/rhbk/ado-rhbk-login-events-exporter-bootstrap.yml

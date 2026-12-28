@@ -1,0 +1,125 @@
+---
+# yamllint disable rule:line-length
+# Ansible-executed Contoller URI auth + credential/EE/Galaxy helpers against a
+# local mock HTTP API (no live AAP). Invoked by test_controller_api_auth_uri_ansible.py.
+- name: Contoller URI auth helpers against mock API
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  collections:
+    - infra.automation_development_office
+  vars:
+    controller_host: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_URL') }}"
+    controller_username: admin
+    controller_password: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_PASSWORD') | default('adminpass', true) }}"
+    controller_oauthtoken: "{{ lookup('env', 'ADO_MOCK_CONTROLLER_OAUTH') | default('', true) }}"
+    controller_validate_certs: false
+    bootstrap_controller_aap_effective_api_path: /api/controller/v2
+    bootstrap_controller_request_timeout: 30
+    ado_bc_tasks: "{{ lookup('env', 'ADO_BOOTSTRAP_CONTROLLER_TASKS') }}"
+  tasks:
+    - name: Load shared auth facts
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/controller_api_auth_facts.yml"
+
+    - name: Assert auth mode matches scenario
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_api_root is match('^http')
+          - >-
+            (
+              (lookup('env', 'ADO_MOCK_EXPECT_OAUTH') | default('0', true) | bool)
+              and (bootstrap_controller_api_has_oauth | bool)
+            )
+            or (
+              not (lookup('env', 'ADO_MOCK_EXPECT_OAUTH') | default('0', true) | bool)
+              and not (bootstrap_controller_api_has_oauth | bool)
+              and (bootstrap_controller_api_force_basic | bool)
+            )
+
+    - name: Ensure organization via URI helper
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/ensure_controller_organization.yml"
+      vars:
+        bootstrap_controller_ensure_org_name: DEV
+        bootstrap_controller_ensure_org_strict: true
+
+    - name: Assert organization ensured
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_ensure_org_ok | bool
+          - bootstrap_controller_ensure_org_exists | bool
+
+    - name: Ensure Container Registry credential via URI
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/ensure_controller_credential_uri.yml"
+      vars:
+        bootstrap_controller_cred_name: DEV-EE
+        bootstrap_controller_cred_description: mock registry cred
+        bootstrap_controller_cred_organization: DEV
+        bootstrap_controller_cred_type: Container Registry
+        bootstrap_controller_cred_inputs:
+          host: hub.example.invalid
+          username: admin
+          password: registry-secret
+          verify_ssl: false
+
+    - name: Assert registry credential ensured
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_cred_uri_ok | bool
+          - bootstrap_controller_cred_uri_id is not none
+
+    - name: Ensure execution environment via URI
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/ensure_controller_ee_uri.yml"
+      vars:
+        bootstrap_controller_ee_name: ado-ee
+        bootstrap_controller_ee_image: hub.example.invalid/ado-ee:latest
+        bootstrap_controller_ee_description: mock ee
+        bootstrap_controller_ee_organization: DEV
+        bootstrap_controller_ee_credential_name: DEV-EE
+        bootstrap_controller_ee_pull: missing
+
+    - name: Assert EE ensured
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_ee_uri_ok | bool
+          - bootstrap_controller_ee_uri_id is not none
+
+    - name: Ensure Galaxy credential via URI
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/ensure_controller_credential_uri.yml"
+      vars:
+        bootstrap_controller_cred_name: DEV Galaxy
+        bootstrap_controller_cred_description: mock galaxy
+        bootstrap_controller_cred_organization: DEV
+        bootstrap_controller_cred_type: Ansible Galaxy/Automation Hub API Token
+        bootstrap_controller_cred_inputs:
+          url: https://hub.example.invalid/api/galaxy/
+          token: galaxy-token
+
+    - name: Attach Galaxy credentials via URI
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/attach_galaxy_credentials_uri.yml"
+      vars:
+        bootstrap_controller_galaxy_attach_org: DEV
+        bootstrap_controller_galaxy_attach_names:
+          - DEV Galaxy
+
+    - name: Assert Galaxy attach succeeded
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_galaxy_attach_ok | bool
+
+    - name: Re-run credential ensure (idempotent update path)
+      ansible.builtin.include_tasks: "{{ ado_bc_tasks }}/ensure_controller_credential_uri.yml"
+      vars:
+        bootstrap_controller_cred_name: DEV-EE
+        bootstrap_controller_cred_description: mock registry cred
+        bootstrap_controller_cred_organization: DEV
+        bootstrap_controller_cred_type: Container Registry
+        bootstrap_controller_cred_inputs:
+          host: hub.example.invalid
+          username: admin
+          password: "$encrypted$"
+          verify_ssl: false
+
+    - name: Assert masked password did not break credential update
+      ansible.builtin.assert:
+        that:
+          - bootstrap_controller_cred_uri_ok | bool

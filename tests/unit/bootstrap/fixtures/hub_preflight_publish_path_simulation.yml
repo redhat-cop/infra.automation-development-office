@@ -1,0 +1,44 @@
+---
+# Simulate decide + path-flag rewrite for one collection without calling Hub.
+- name: Simulate | Reset before item
+  ansible.builtin.include_tasks: "{{ role_tasks }}/hub_pub_reset_iteration_facts.yml"
+
+- name: Simulate | Apply should_publish decision for this item
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_should_publish: "{{ __sim.should_publish | bool }}"
+
+- name: Simulate | Choose staging path when publishing
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_via_cross_repo_copy: false
+    bootstrap_controller_hub_pub_via_staging: true
+  when: bootstrap_controller_hub_pub_should_publish | bool
+
+- name: Simulate | Clear path flags when not publishing
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_via_staging: false
+    bootstrap_controller_hub_pub_via_cross_repo_copy: false
+    bootstrap_controller_hub_pub_source_repo_name: ""
+  when: not (bootstrap_controller_hub_pub_should_publish | bool)
+
+- name: Simulate | Upload gate would use should_publish AND via_staging
+  ansible.builtin.set_fact:
+    bootstrap_controller_hub_pub_would_upload: >-
+      {{
+        (bootstrap_controller_hub_pub_should_publish | bool)
+        and (bootstrap_controller_hub_pub_via_staging | default(false) | bool)
+      }}
+
+- name: Simulate | Assert path flags match expectation
+  ansible.builtin.assert:
+    that:
+      - >-
+        (bootstrap_controller_hub_pub_via_staging | bool)
+        == (__sim.expect_via_staging | bool)
+      - >-
+        (bootstrap_controller_hub_pub_would_upload | bool)
+        == (__sim.expect_via_staging | bool)
+    fail_msg: >-
+      Path isolation failed for {{ __sim.name }}:
+      via_staging={{ bootstrap_controller_hub_pub_via_staging }},
+      would_upload={{ bootstrap_controller_hub_pub_would_upload }},
+      expected={{ __sim.expect_via_staging }}

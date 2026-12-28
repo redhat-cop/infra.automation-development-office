@@ -42,3 +42,14 @@ grafana_install_cr_delete_retries: 36
 grafana_install_cr_delete_delay: 5
 # When true, delete grafana-postgres Deployment+PVC before recreate (wipes DB).
 grafana_install_postgres_reset_data: false
+# Operator PVC grafana-pvc is mounted as volume grafana-data at /var/lib/grafana.
+grafana_install_data_pvc_name: grafana-pvc
+grafana_install_data_volume_name: grafana-data
+grafana_install_data_mount_path: /var/lib/grafana
+grafana_install_persistence_retries: 60
+grafana_install_persistence_delay: 5
+# Supported OpenShift Grafana uses restricted-v2. Set true only when a PVC
+# permission failure requires anyuid. privileged SCC is never granted.
+grafana_install_grant_elevated_scc: false
+# Attach the realm groups client scope only when explicitly authorized.
+grafana_install_oidc_attach_groups_scope: false

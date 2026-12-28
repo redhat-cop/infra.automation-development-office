@@ -9,6 +9,9 @@
   gather_facts: false
   vars:
     component: grafana
+    grafana_install_scope: install
+    grafana_install_include_oidc: false
+    grafana_install_include_email: false
   vars_files:
     - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/infra_config_vars.yml"
     - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_openshift.yml"
@@ -72,12 +75,6 @@
         operator_namespace: grafana
         operator_subscription_namespace: grafana
         all_namespaces_install: false
-    - name: ADO | Install operator/instance only (OIDC/email are separate optional JTs)  # noqa: var-naming[no-role-prefix]
-      ansible.builtin.set_fact:
-        grafana_install_scope: install
-        grafana_install_include_oidc: false
-        grafana_install_include_email: false
-        oidc: "{{ (oidc | default({})) | combine({'enabled': false}, recursive=True) }}"
   tasks:
     - name: ADO | Ensure Grafana namespace exists
       ansible.builtin.include_role:

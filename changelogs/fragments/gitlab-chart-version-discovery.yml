@@ -1,0 +1,7 @@
+---
+bugfixes:
+  - >-
+    gitlab_install - Discover the chart versions supported by the installed
+    GitLab Operator and stop defaulting to a fixed chart version. Fresh
+    installs select the newest supported version after the operator is ready.
+    Existing GitLab instances keep their installed chart version.

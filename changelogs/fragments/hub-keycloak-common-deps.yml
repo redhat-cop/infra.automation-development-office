@@ -1,0 +1,2 @@
+bugfixes:
+  - bootstrap_generate_playbook_repo - Include ``middleware_automation.keycloak`` and ``middleware_automation.common`` in ``preflight_hub_collections.yml`` so Hub publication and Contoller project sync can resolve ADO's Keycloak dependency.

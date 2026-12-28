@@ -1,0 +1,245 @@
+---
+# yamllint disable rule:line-length
+# Opt-in Controller Git TLS handling for project sync / jobs.
+# - When bootstrap_controller_git_skip_tls_verify is true: GET jobs settings,
+#   validate HTTP 200 + AWX_TASK_ENV structure, merge GIT_SSL_NO_VERIFY=true
+#   into the existing dictionary, PATCH only when needed, verify PATCH.
+# - When false: never mutate Controller settings; surface guidance if
+#   GIT_SSL_NO_VERIFY is already set externally.
+# Never overwrite unrelated AWX_TASK_ENV keys. Never derive this from
+# Preflight git.skip_tls_verify or aap.skip_tls_verify.
+# Never assume an empty AWX_TASK_ENV when GET failed or returned malformed data.
+
+- name: Controller Git TLS | Read current jobs settings
+  ansible.builtin.uri:
+    url: "{{ (controller_host | default(vault_controller_hostname)).rstrip('/') }}/api/controller/v2/settings/jobs/"
+    method: GET
+    return_content: true
+    status_code: [200, 401, 403, 404, 500]
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    headers: >-
+      {{
+        {'Authorization': 'Bearer ' ~ (controller_oauthtoken | default(vault_controller_oauthtoken | default('')))}
+        if (controller_oauthtoken | default(vault_controller_oauthtoken | default('')) | string | trim | length) > 0
+        else omit
+      }}
+    user: "{{ controller_username | default(vault_controller_username | default(omit)) }}"
+    password: "{{ controller_password | default(vault_controller_password | default(omit)) }}"
+    force_basic_auth: >-
+      {{
+        (controller_oauthtoken | default(vault_controller_oauthtoken | default('')) | string | trim | length) == 0
+      }}
+  register: bootstrap_controller_jobs_settings
+  failed_when: false
+
+- name: Controller Git TLS | Evaluate GET success
+  ansible.builtin.set_fact:
+    bootstrap_controller_jobs_settings_get_ok: >-
+      {{
+        (
+          bootstrap_controller_jobs_settings is succeeded
+          and (bootstrap_controller_jobs_settings.status | default(0) | int) == 200
+          and bootstrap_controller_jobs_settings.json is defined
+          and (bootstrap_controller_jobs_settings.json is mapping)
+        ) | bool
+      }}
+
+- name: Controller Git TLS | Fail when opt-in bypass cannot read Contoller settings
+  ansible.builtin.fail:
+    msg: >-
+      Contoller Git TLS bypass was requested (git.controller_skip_tls_verify=true)
+      but Contoller jobs settings could not be read safely.
+      HTTP status={{ bootstrap_controller_jobs_settings.status | default('none') }}.
+      Fix Contoller API reachability and authentication, then re-run.
+      Prefer trusting the Git CA via the AAP Operator bundle_cacert_secret when possible.
+      Preflight did not PATCH AWX_TASK_ENV.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - not (bootstrap_controller_jobs_settings_get_ok | bool)
+
+- name: Controller Git TLS | Fail when AWX_TASK_ENV is present but not a dictionary
+  ansible.builtin.fail:
+    msg: >-
+      Contoller jobs settings returned AWX_TASK_ENV in an unexpected shape
+      (expected a dictionary). Contoller Git TLS bypass was requested and
+      Preflight will not replace or clear Contoller environment settings.
+      Inspect /api/controller/v2/settings/jobs/ and correct AWX_TASK_ENV, then re-run.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_get_ok | bool
+    - bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is defined
+    - bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is not none
+    - bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is not mapping
+
+- name: Controller Git TLS | Capture validated AWX_TASK_ENV dictionary
+  ansible.builtin.set_fact:
+    bootstrap_controller_awx_task_env: >-
+      {{
+        bootstrap_controller_jobs_settings.json.AWX_TASK_ENV
+        if (
+          bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is defined
+          and bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is mapping
+        )
+        else {}
+      }}
+    bootstrap_controller_git_ssl_no_verify_present: >-
+      {{
+        (
+          (
+            (
+              bootstrap_controller_jobs_settings.json.AWX_TASK_ENV.GIT_SSL_NO_VERIFY
+              | default('', true)
+            )
+            if (
+              bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is defined
+              and bootstrap_controller_jobs_settings.json.AWX_TASK_ENV is mapping
+            )
+            else ''
+          )
+          | string
+          | lower
+        ) in ['1', 'true', 'yes']
+      }}
+  when:
+    - bootstrap_controller_jobs_settings_get_ok | bool
+
+- name: Controller Git TLS | Warn when bypass is off but Contoller already skips Git TLS
+  ansible.builtin.debug:
+    msg: >-
+      Contoller AWX_TASK_ENV already sets GIT_SSL_NO_VERIFY, but this Preflight
+      run did not request Contoller Git TLS bypass
+      (git.controller_skip_tls_verify is false). Preflight will not clear
+      externally managed Contoller settings. Prefer trusting the Git server CA
+      via the AAP Operator bundle_cacert_secret, or enable the explicit
+      Contoller Git TLS bypass in Preflight Git Configuration when Using AAP
+      if a lab self-signed certificate is required.
+  when:
+    - not (bootstrap_controller_git_skip_tls_verify | default(false) | bool)
+    - bootstrap_controller_jobs_settings_get_ok | default(false) | bool
+    - bootstrap_controller_git_ssl_no_verify_present | default(false) | bool
+
+- name: Controller Git TLS | Skip PATCH when bypass already configured
+  ansible.builtin.debug:
+    msg: >-
+      Contoller AWX_TASK_ENV already sets GIT_SSL_NO_VERIFY=true. Opt-in bypass
+      was requested; no PATCH is required. Existing unrelated environment keys
+      were left unchanged.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_get_ok | default(false) | bool
+    - bootstrap_controller_git_ssl_no_verify_present | default(false) | bool
+
+- name: Controller Git TLS | Fail when opt-in bypass has no Contoller project to sync
+  ansible.builtin.fail:
+    msg: >-
+      Contoller Git TLS bypass was requested, but no Contoller projects are
+      available to sync (controller_projects is empty). Contoller settings were
+      not patched. Ensure the Contoller project exists, then re-run Bootstrap.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_get_ok | default(false) | bool
+    - not (bootstrap_controller_git_ssl_no_verify_present | default(false) | bool)
+    - controller_projects | default([]) | length == 0
+
+- name: Controller Git TLS | Build merged AWX_TASK_ENV with GIT_SSL_NO_VERIFY
+  ansible.builtin.set_fact:
+    bootstrap_controller_awx_task_env_merged: >-
+      {{
+        bootstrap_controller_awx_task_env
+        | default({}, true)
+        | combine({'GIT_SSL_NO_VERIFY': 'true'})
+      }}
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_get_ok | default(false) | bool
+    - not (bootstrap_controller_git_ssl_no_verify_present | default(false) | bool)
+    - controller_projects | default([]) | length > 0
+
+- name: Controller Git TLS | Merge GIT_SSL_NO_VERIFY into AWX_TASK_ENV when opted in
+  ansible.builtin.uri:
+    url: "{{ (controller_host | default(vault_controller_hostname)).rstrip('/') }}/api/controller/v2/settings/jobs/"
+    method: PATCH
+    body_format: json
+    body:
+      AWX_TASK_ENV: "{{ bootstrap_controller_awx_task_env_merged }}"
+    status_code: [200]
+    return_content: true
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    headers: >-
+      {{
+        {'Authorization': 'Bearer ' ~ (controller_oauthtoken | default(vault_controller_oauthtoken | default('')))}
+        if (controller_oauthtoken | default(vault_controller_oauthtoken | default('')) | string | trim | length) > 0
+        else omit
+      }}
+    user: "{{ controller_username | default(vault_controller_username | default(omit)) }}"
+    password: "{{ controller_password | default(vault_controller_password | default(omit)) }}"
+    force_basic_auth: >-
+      {{
+        (controller_oauthtoken | default(vault_controller_oauthtoken | default('')) | string | trim | length) == 0
+      }}
+  register: bootstrap_controller_jobs_settings_patch
+  failed_when: false
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_get_ok | default(false) | bool
+    - not (bootstrap_controller_git_ssl_no_verify_present | default(false) | bool)
+    - controller_projects | default([]) | length > 0
+    - bootstrap_controller_awx_task_env_merged is defined
+
+- name: Controller Git TLS | Fail when PATCH did not succeed
+  ansible.builtin.fail:
+    msg: >-
+      Contoller Git TLS bypass was requested but PATCH
+      /api/controller/v2/settings/jobs/ failed.
+      HTTP status={{ bootstrap_controller_jobs_settings_patch.status | default('none') }}.
+      Contoller AWX_TASK_ENV was not confirmed updated. Check Contoller permissions
+      for settings changes, then re-run. Prefer trusting the Git CA via the AAP
+      Operator bundle_cacert_secret when possible.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_patch is defined
+    - bootstrap_controller_jobs_settings_patch is not skipped
+    - >-
+      not (
+        bootstrap_controller_jobs_settings_patch is succeeded
+        and (bootstrap_controller_jobs_settings_patch.status | default(0) | int) == 200
+      )
+
+- name: Controller Git TLS | Verify PATCH response sets GIT_SSL_NO_VERIFY
+  ansible.builtin.assert:
+    that:
+      - bootstrap_controller_jobs_settings_patch.json is defined
+      - bootstrap_controller_jobs_settings_patch.json.AWX_TASK_ENV is defined
+      - bootstrap_controller_jobs_settings_patch.json.AWX_TASK_ENV is mapping
+      - >-
+        (
+          bootstrap_controller_jobs_settings_patch.json.AWX_TASK_ENV.GIT_SSL_NO_VERIFY
+          | default('', true)
+          | string
+          | lower
+        ) in ['1', 'true', 'yes']
+    fail_msg: >-
+      Contoller accepted the jobs settings PATCH but AWX_TASK_ENV.GIT_SSL_NO_VERIFY
+      was not present in the response. Contoller Git TLS bypass cannot be confirmed.
+      Inspect Contoller settings manually before relying on project sync.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_patch is defined
+    - bootstrap_controller_jobs_settings_patch is not skipped
+    - bootstrap_controller_jobs_settings_patch is succeeded
+    - (bootstrap_controller_jobs_settings_patch.status | default(0) | int) == 200
+
+- name: Controller Git TLS | Confirm opt-in bypass applied
+  ansible.builtin.debug:
+    msg: >-
+      Applied Contoller-wide AWX_TASK_ENV.GIT_SSL_NO_VERIFY=true because
+      git.controller_skip_tls_verify was explicitly enabled. Existing unrelated
+      AWX_TASK_ENV keys were preserved. This affects Contoller project updates
+      and jobs, not only the selected project. Prefer trusting the Git CA
+      (AAP Operator bundle_cacert_secret) for production.
+  when:
+    - bootstrap_controller_git_skip_tls_verify | default(false) | bool
+    - bootstrap_controller_jobs_settings_patch is defined
+    - bootstrap_controller_jobs_settings_patch is not skipped
+    - bootstrap_controller_jobs_settings_patch is succeeded
+    - (bootstrap_controller_jobs_settings_patch.status | default(0) | int) == 200

@@ -1,0 +1,6 @@
+bugfixes:
+  - bootstrap_controller - Hub EE image equivalence tasks now call
+    ``infra.automation_development_office.hub_ee_images_equivalent`` and
+    ``hub_ee_inspect_error_kind`` by FQCN so Ansible resolves the filter from
+    the installed collection (short names failed in Preflight with
+    ``No filter named 'hub_ee_images_equivalent'``).

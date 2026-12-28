@@ -59,8 +59,9 @@ framework_defaults_components_defaults:
     host_suffix: gitlab
     ingress_class: openshift-default
 
-    # GitLab chart version used by the operator
-    chart_version: "10.3.0"
+    # GitLab chart version used by the operator.
+    # auto asks the installed operator which versions it supports.
+    chart_version: "auto"
 
     root_password_secret: gitlab-root-password
 

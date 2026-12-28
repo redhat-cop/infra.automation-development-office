@@ -1,8 +1,9 @@
 # Role: infra.automation_development_office.rhbk_manage_federation
 
-Create or update a Keycloak / RHBK LDAP user federation provider, then validate
-connection URL and bind authentication. Does not treat "provider present" as
-proof that LDAP sync works.
+Create or update a Keycloak / RHBK LDAP user federation provider, preserve
+Keycloak default LDAP user mappers, restore missing required defaults, then
+validate connection URL and bind authentication. Does not treat "provider
+present" as proof that LDAP sync works. User synchronization is optional.
 
 ## Role Author
 
@@ -25,7 +26,8 @@ Automation Development Office
 | `rhbk_realm` | Target realm. |
 | `rhbk_admin_user` / `rhbk_admin_password` | Master-realm admin for Admin API. |
 | `rhbk_federation_test_connection` | Call Keycloak `testLDAPConnection` after apply (default `true`). |
-| `rhbk_federation_verify_sync` | Optional changed-users sync check (default `false`). |
+| `rhbk_federation_verify_sync` | Optional changed-users sync check (default `false`). When true, the role inspects the Keycloak `failed` count. HTTP 200 with failed users is a failure. Zero imported users is success when `failed` is 0. |
+| `ldap_user_mappers` | Optional extra LDAP user mappers. An empty list still restores required Keycloak default mappers. |
 | `state` | `present` or `absent`. |
 
 FreeIPA / IdM: when `federation_provider` is FreeIPA/IdM/IPA, or `usersDn`
@@ -33,6 +35,17 @@ contains `cn=accounts`, the role applies FreeIPA-oriented defaults
 (`uuidLDAPAttribute=ipaUniqueID`, `searchScope=2`, posix object classes) while
 keeping Keycloak vendor `rhds` (389 Directory Server). Bind credentials, Base
 DN, and server URL are never invented.
+
+The federation module is called with `remove_unspecified_mappers: false` so
+Keycloak default mappers created with the provider are kept. After apply, the
+role restores missing required default user mappers for the effective vendor,
+LDAP attributes, and edit mode (Keycloak 26.2 `LDAPStorageProviderFactory`).
+Existing custom mappers, `ldap-group-mapper`, and intentional overrides stay.
+The role always reports mapper readiness. It does not delete or recreate the
+federation provider or users.
+
+Without the `username` mapper, Keycloak import fails with
+`User returned from LDAP has null username`.
 
 ## 🚀 Role Usage
 
@@ -74,5 +87,8 @@ roles/rhbk_manage_federation/
   handlers/
   meta/
   tasks/
+    rhbk_manage_ldap_federation.yml
+    rhbk_reconcile_ldap_user_mappers.yml
+    rhbk_create_one_ldap_user_mapper.yml
   vars/
 ```

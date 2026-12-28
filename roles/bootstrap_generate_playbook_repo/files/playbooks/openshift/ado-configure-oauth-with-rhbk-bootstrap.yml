@@ -23,14 +23,20 @@
         ocp_rhbk_hostname: >-
           {{
             (
-              (
-                rhbk_hostname | default(rhbk_host | default('', true), true)
-              )
+              ocp_oidc_auth_rhbk_hostname
               if (
-                (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+                (ocp_oidc_auth_owns_connection | default(false) | bool)
+                and ((ocp_oidc_auth_rhbk_hostname | default('', true) | string | trim | length) > 0)
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                rhbk_hostname | default(rhbk_host | default('', true), true)
+                if (
+                  (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+                )
+                else (
+                  ocp_oidc_auth_rhbk_hostname
+                  | default(ocp_rhbk_hostname | default(hostname | default('', true), true), true)
+                )
               )
             )
             | regex_replace('^https?://', '')
@@ -40,14 +46,20 @@
         rhbk_hostname: >-
           {{
             (
-              (
-                rhbk_hostname | default(rhbk_host | default('', true), true)
-              )
+              ocp_oidc_auth_rhbk_hostname
               if (
-                (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+                (ocp_oidc_auth_owns_connection | default(false) | bool)
+                and ((ocp_oidc_auth_rhbk_hostname | default('', true) | string | trim | length) > 0)
               )
               else (
-                ocp_rhbk_hostname | default(hostname | default('', true), true)
+                rhbk_hostname | default(rhbk_host | default('', true), true)
+                if (
+                  (rhbk_hostname | default(rhbk_host | default('', true), true) | string | trim | length) > 0
+                )
+                else (
+                  ocp_oidc_auth_rhbk_hostname
+                  | default(ocp_rhbk_hostname | default(hostname | default('', true), true), true)
+                )
               )
             )
             | regex_replace('^https?://', '')
@@ -56,15 +68,29 @@
           }}
         ocp_rhbk_realm: >-
           {{
-            (rhbk_realm | default('', true) | string | trim)
-            if ((rhbk_realm | default('', true) | string | trim | length) > 0)
-            else (ocp_rhbk_realm | default('', true) | string | trim)
+            (ocp_oidc_auth_rhbk_realm | default('', true) | string | trim)
+            if (
+              (ocp_oidc_auth_owns_connection | default(false) | bool)
+              and ((ocp_oidc_auth_rhbk_realm | default('', true) | string | trim | length) > 0)
+            )
+            else (
+              (rhbk_realm | default('', true) | string | trim)
+              if ((rhbk_realm | default('', true) | string | trim | length) > 0)
+              else (ocp_rhbk_realm | default(ocp_oidc_auth_rhbk_realm | default('', true), true) | string | trim)
+            )
           }}
         rhbk_realm: >-
           {{
-            (rhbk_realm | default('', true) | string | trim)
-            if ((rhbk_realm | default('', true) | string | trim | length) > 0)
-            else (ocp_rhbk_realm | default('', true) | string | trim)
+            (ocp_oidc_auth_rhbk_realm | default('', true) | string | trim)
+            if (
+              (ocp_oidc_auth_owns_connection | default(false) | bool)
+              and ((ocp_oidc_auth_rhbk_realm | default('', true) | string | trim | length) > 0)
+            )
+            else (
+              (rhbk_realm | default('', true) | string | trim)
+              if ((rhbk_realm | default('', true) | string | trim | length) > 0)
+              else (ocp_rhbk_realm | default(ocp_oidc_auth_rhbk_realm | default('', true), true) | string | trim)
+            )
           }}
         ocp_rhbk_admin_user: >-
           {{

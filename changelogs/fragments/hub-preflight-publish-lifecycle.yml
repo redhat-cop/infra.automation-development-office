@@ -1,0 +1,11 @@
+---
+bugfixes:
+  - bootstrap_controller - Reset per-collection Hub publish path facts each
+    iteration and gate upload/promote on ``should_publish`` so a skipped
+    collection cannot inherit ``via_staging`` from a prior success.
+  - bootstrap_controller - Create missing Hub namespaces (including ``redhat``)
+    for disconnected certified import into ``rh-certified``; reserved-namespace
+    never-create is opt-in via ``bootstrap_controller_hub_reserved_namespaces``.
+  - bootstrap_controller - Track additional-collection publish outcomes and fail
+    the Hub publish phase when selected collections remain unavailable, with an
+    actionable incomplete recap.

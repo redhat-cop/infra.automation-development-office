@@ -248,6 +248,9 @@ def is_secret_key(key):
     # Names of Kubernetes Secrets (not credential values).
     if k in {"hub_s3_secret", "hub_azure_secret", "database_secret"}:
         return False
+    # Application Token Mapper definitions are public form data, not credentials.
+    if k in {"application_token_mappers"}:
+        return False
     return any(
         x in k
         for x in [
@@ -541,6 +544,7 @@ def rhbk_oidc_issuer_url(preflight, vars_data=None):
     host = first_present(
         rhbk_cfg.get("hostname"),
         rhbk_cfg.get("rhbk_hostname"),
+        rhbk_cfg.get("ocp_rhbk_hostname"),
         vars_data.get("rhbk_hostname"),
         vars_data.get("ocp_rhbk_hostname"),
         f"keycloak.{apps_domain}" if apps_domain else None,
@@ -548,6 +552,7 @@ def rhbk_oidc_issuer_url(preflight, vars_data=None):
     realm = first_present(
         rhbk_cfg.get("realm"),
         rhbk_cfg.get("rhbk_realm"),
+        rhbk_cfg.get("ocp_rhbk_realm"),
         vars_data.get("rhbk_realm"),
         vars_data.get("ocp_rhbk_realm"),
     )
@@ -902,6 +907,115 @@ jinja_close = "}" + "}"
 
 def vault_ref(name):
     return QuotedString(jinja_open + " " + name + " " + jinja_close)
+
+
+def grafana_literal_secret(value):
+    """Return a plaintext Grafana secret, or '' when empty or already a vault ref."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if (text.startswith("'") and text.endswith("'")) or (
+        text.startswith('"') and text.endswith('"')
+    ):
+        text = text[1:-1].strip()
+    if not text or "{{" in text or text.startswith("vault_"):
+        return ""
+    return text
+
+
+def route_grafana_nested_secrets(vars_data, vault_data):
+    """Move nested Grafana credentials out of vars_grafana.yml.
+
+    Overlay treats nested dicts such as oidc and datasources as public values,
+    so client secrets and Prometheus bearer tokens were copied into
+    component_config, components_env and top-level aliases. Vault those
+    literals and leave only ``{{ vault_grafana_* }}`` references in vars.
+    """
+    if not isinstance(vars_data, dict) or not isinstance(vault_data, dict):
+        return False
+    changed = False
+
+    def store(vault_key, secret):
+        vault_data[vault_key] = QuotedString(secret)
+        return vault_ref(vault_key)
+
+    def route_field(block, key, vault_key):
+        nonlocal changed
+        if not isinstance(block, dict) or key not in block:
+            return
+        secret = grafana_literal_secret(block.get(key))
+        if not secret:
+            return
+        block[key] = store(vault_key, secret)
+        changed = True
+
+    def route_oidc(block):
+        if not isinstance(block, dict):
+            return
+        if "admin_password" in block:
+            block.pop("admin_password", None)
+            nonlocal changed
+            changed = True
+        route_field(block, "client_secret", "vault_grafana_oidc_client_secret")
+
+    def route_email(block):
+        if not isinstance(block, dict):
+            return
+        route_field(block, "password", "vault_grafana_smtp_password")
+        route_field(block, "smtp_password", "vault_grafana_smtp_password")
+
+    def route_datasources(items):
+        if not isinstance(items, list):
+            return
+        for idx, item in enumerate(items):
+            route_field(item, "bearer_token", f"vault_grafana_ds_{idx}_bearer_token")
+
+    def route_grafana_block(block):
+        if not isinstance(block, dict):
+            return
+        route_oidc(block.get("oidc"))
+        route_email(block.get("email"))
+        route_email(block.get("grafana_email"))
+        route_datasources(block.get("datasources"))
+        route_datasources(block.get("grafana_datasources"))
+        route_field(block, "admin_password", "vault_grafana_admin_password")
+        route_field(block, "api_key", "vault_grafana_api_key")
+        route_field(block, "grafana_api_key", "vault_grafana_api_key")
+        route_field(block, "postgres_password", "vault_grafana_postgres_password")
+        route_field(block, "grafana_postgres_password", "vault_grafana_postgres_password")
+        route_field(block, "grafana_admin_password", "vault_grafana_admin_password")
+        route_field(
+            block, "grafana_install_admin_password", "vault_grafana_admin_password"
+        )
+
+    route_grafana_block(vars_data)
+    route_oidc(vars_data.get("oidc"))
+    route_email(vars_data.get("email"))
+    route_email(vars_data.get("grafana_email"))
+    route_datasources(vars_data.get("datasources"))
+    route_datasources(vars_data.get("grafana_datasources"))
+    component_config = vars_data.get("component_config")
+    if isinstance(component_config, dict):
+        route_grafana_block(component_config.get("grafana"))
+    components_env = vars_data.get("components_env")
+    if isinstance(components_env, dict):
+        route_grafana_block(components_env.get("grafana"))
+    return changed
+
+
+def sanitize_grafana_generated_secret_files():
+    """Re-apply Grafana secret routing after later overlay passes rewrite vars."""
+    vars_path = env_dir / "vars_grafana.yml"
+    vault_path = env_dir / "vault_grafana.yml"
+    if not vars_path.exists():
+        return
+    vars_data = load_yaml(vars_path)
+    vault_data = load_yaml(vault_path)
+    if route_grafana_nested_secrets(vars_data, vault_data):
+        write_yaml(vars_path, vars_data, "0644")
+        write_yaml(vault_path, vault_data, "0600")
 
 
 def playbook_file_ref(filename):
@@ -1298,11 +1412,33 @@ def merge_component(component, cfg):
             pop_all_standalone_keys(vars_data)
         existing_satellite_config = {}
     elif component == "grafana":
-        _grafana_opts = [
-            str(x).strip().lower()
-            for x in ((preflight.get("component_options") or {}).get("grafana") or [])
-        ]
-        if "standalone" not in _grafana_opts:
+        vars_data.setdefault("components_env", {}).setdefault("grafana", {})
+        # Authoritative selection list for orchestrator / JT gates:
+        # - explicit nonempty → those options
+        # - explicit [] → no operations (never invent install)
+        # - missing grafana key (legacy) → ["install"]
+        _opts_root = preflight.get("component_options")
+        if not isinstance(_opts_root, dict) or "grafana" not in _opts_root:
+            grafana_opts_lower = []
+            _grafana_selected_options = ["install"]
+        else:
+            grafana_options = _opts_root.get("grafana")
+            if not isinstance(grafana_options, list):
+                grafana_opts_lower = []
+                _grafana_selected_options = ["install"]
+            else:
+                grafana_opts_lower = [
+                    str(x).strip().lower()
+                    for x in grafana_options
+                    if str(x).strip()
+                ]
+                _grafana_selected_options = list(dict.fromkeys(grafana_opts_lower))
+        vars_data["grafana_selected_options"] = _grafana_selected_options
+        vars_data["components_env"]["grafana"]["grafana_selected_options"] = (
+            _grafana_selected_options
+        )
+        vars_data_changed = True
+        if "standalone" not in grafana_opts_lower:
             pop_all_standalone_keys(passthrough_public_values)
             pop_all_standalone_keys(vars_data)
         existing_satellite_config = {}
@@ -1604,8 +1740,15 @@ def merge_component(component, cfg):
             grafana_issuer_manual = False
             if isinstance(oidc, dict):
                 oidc = copy.deepcopy(oidc)
-                grafana_issuer_manual = bool(oidc.pop("issuer_manual", False))
+                grafana_issuer_manual = (
+                    bool(oidc.pop("issuer_manual", False))
+                    and preflight_oidc.grafana_oidc_issuer_has_realm(oidc.get("issuer"))
+                )
                 oidc.pop("issuer_derived", None)
+                oidc.pop("keycloak_mode", None)
+                oidc.pop("admin_password", None)
+                oidc.pop("discovery_fingerprint", None)
+                oidc.pop("discovery_summary", None)
                 vars_data["oidc"] = oidc
                 vars_data["components_env"]["grafana"]["oidc"] = copy.deepcopy(oidc)
             alert_folders = public_values.get("alert_folders")
@@ -1631,7 +1774,7 @@ def merge_component(component, cfg):
             grafana_opts_lower = [str(x).strip().lower() for x in grafana_opts]
             grafana_standalone = "standalone" in grafana_opts_lower
             if (
-                rhbk_selected_in_preflight(preflight)
+                preflight_oidc.grafana_oidc_uses_saved_rhbk(preflight)
                 and not grafana_standalone
                 and "oidc" in grafana_opts_lower
             ):
@@ -1671,7 +1814,7 @@ def merge_component(component, cfg):
                     )
                     vars_data_changed = True
             if (
-                rhbk_selected_in_preflight(preflight)
+                preflight_oidc.grafana_oidc_uses_saved_rhbk(preflight)
                 and not grafana_standalone
                 and "oidc" in grafana_opts_lower
                 and not grafana_issuer_manual
@@ -1688,6 +1831,33 @@ def merge_component(component, cfg):
                         oidc_cfg
                     )
                     vars_data_changed = True
+            grafana_oidc_settings = preflight_oidc.resolve_grafana_oidc_settings(preflight)
+            if (
+                not grafana_standalone
+                and "oidc" in grafana_opts_lower
+                and not preflight_oidc.grafana_oidc_is_explicitly_disabled(preflight)
+            ):
+                oidc_cfg = vars_data.get("oidc")
+                if not isinstance(oidc_cfg, dict):
+                    oidc_cfg = {}
+                if grafana_oidc_settings["hostname"]:
+                    oidc_cfg["hostname"] = grafana_oidc_settings["hostname"]
+                    oidc_cfg["keycloak_hostname"] = grafana_oidc_settings["hostname"]
+                if grafana_oidc_settings["realm"]:
+                    oidc_cfg["realm"] = grafana_oidc_settings["realm"]
+                oidc_cfg["verify_ssl"] = grafana_oidc_settings["verify_ssl"]
+                oidc_cfg["skip_tls_verify"] = grafana_oidc_settings["skip_tls"]
+                if grafana_oidc_settings["ca_pem"]:
+                    oidc_cfg["ca_pem"] = grafana_oidc_settings["ca_pem"]
+                if (
+                    grafana_oidc_settings["mode"] != "manual"
+                    and grafana_oidc_settings["derived_issuer"]
+                    and not grafana_issuer_manual
+                ):
+                    oidc_cfg["issuer"] = grafana_oidc_settings["derived_issuer"]
+                vars_data["oidc"] = copy.deepcopy(oidc_cfg)
+                vars_data["components_env"]["grafana"]["oidc"] = copy.deepcopy(oidc_cfg)
+                vars_data_changed = True
             if "alerts_enabled" in public_values:
                 vars_data["grafana_alerts_enabled"] = as_bool(
                     public_values.get("alerts_enabled"), False)
@@ -1891,6 +2061,9 @@ def merge_component(component, cfg):
             if not grafana_standalone:
                 purge_standalone_install_vars(vars_data, "grafana")
                 vars_data_changed = True
+            if route_grafana_nested_secrets(vars_data, vault_data):
+                vars_data_changed = True
+                vault_data_changed = True
 
         if component == "gitlab":
             gitlab_opts = (
@@ -1918,6 +2091,14 @@ def merge_component(component, cfg):
                     vars_data_changed,
                 ):
                     vars_data_changed = True
+            chart_requested = str(public_values.get("chart_version") or "").strip()
+            if not chart_requested or chart_requested.lower() in ("auto", "detect", "latest"):
+                chart_requested = "auto"
+            vars_data["chart_version"] = chart_requested
+            vars_data["gitlab_install_chart_version"] = chart_requested
+            vars_data.setdefault("components_env", {}).setdefault("gitlab", {})
+            vars_data["components_env"]["gitlab"]["chart_version"] = chart_requested
+            vars_data_changed = True
             standalone_hostname = first_present(public_values.get("standalone_hostname"))
             if gitlab_standalone and standalone_hostname:
                 vars_data["gitlab_hostname"] = str(standalone_hostname)
@@ -2821,8 +3002,32 @@ def merge_component(component, cfg):
 
         if component == "rhbk":
             vars_data.setdefault("components_env", {}).setdefault("rhbk", {})
-            rhbk_options = (preflight.get("component_options") or {}).get("rhbk", [])
-            rhbk_opts_lower = [str(x).strip().lower() for x in (rhbk_options or [])]
+            # Authoritative selection list for orchestrator / JT gates:
+            # - explicit nonempty → those options
+            # - explicit [] → no operations (never invent install)
+            # - missing rhbk key (legacy) → ["install"]
+            _opts_root = preflight.get("component_options")
+            if not isinstance(_opts_root, dict) or "rhbk" not in _opts_root:
+                rhbk_options = None  # legacy missing
+                rhbk_opts_lower = []
+                _rhbk_selected_options = ["install"]
+            else:
+                rhbk_options = _opts_root.get("rhbk")
+                if not isinstance(rhbk_options, list):
+                    rhbk_opts_lower = []
+                    _rhbk_selected_options = ["install"]
+                else:
+                    rhbk_opts_lower = [
+                        str(x).strip().lower()
+                        for x in rhbk_options
+                        if str(x).strip()
+                    ]
+                    _rhbk_selected_options = list(dict.fromkeys(rhbk_opts_lower))
+            vars_data["rhbk_selected_options"] = _rhbk_selected_options
+            vars_data["components_env"]["rhbk"]["rhbk_selected_options"] = (
+                _rhbk_selected_options
+            )
+            vars_data_changed = True
             # UI always ships standalone_* form defaults — only honor them when
             # the standalone option is explicitly selected (same as Grafana/GitLab).
             rhbk_standalone_selected = "standalone" in rhbk_opts_lower
@@ -2900,6 +3105,15 @@ def merge_component(component, cfg):
                     f"keycloak.{apps_domain}" if apps_domain else None,
                 )
             )
+            # Existing Keycloak Skip TLS. Unset verifies certificates.
+            # Role default rhbk_verify_ssl is false; generation must write the
+            # form value so Test Connection and execution stay aligned.
+            _rhbk_skip_tls = as_bool(public_values.get("skip_tls_verify"), False)
+            vars_data["rhbk_skip_tls_verify"] = _rhbk_skip_tls
+            vars_data["rhbk_verify_ssl"] = not _rhbk_skip_tls
+            vars_data["components_env"]["rhbk"]["skip_tls_verify"] = _rhbk_skip_tls
+            vars_data["components_env"]["rhbk"]["rhbk_verify_ssl"] = not _rhbk_skip_tls
+            vars_data_changed = True
             if _rhbk_host:
                 vars_data["components_env"]["rhbk"]["hostname"] = _rhbk_host
                 # Federation / IdP / mapper / OIDC roles share this host.
@@ -2934,18 +3148,19 @@ def merge_component(component, cfg):
             vars_data["install_rhbk_metrics_enabled"] = True
             vars_data["rhbk_metrics_enabled"] = True
             # Admin event-store exporter (username labels). Default off.
+            # Explicit true in this run's preflight only — never leave a stale
+            # vars_rhbk.yml true when the checkbox is absent/false.
             _login_exporter = as_bool(
                 first_present(
                     public_values.get("login_events_exporter_enabled"),
                     public_values.get("keycloak_login_events_exporter_enabled"),
-                    False,
                 ),
                 False,
             )
-            vars_data["keycloak_login_events_exporter_enabled"] = _login_exporter
+            vars_data["keycloak_login_events_exporter_enabled"] = bool(_login_exporter)
             vars_data["components_env"]["rhbk"][
                 "keycloak_login_events_exporter_enabled"
-            ] = _login_exporter
+            ] = bool(_login_exporter)
             vars_data["keycloak_login_events_realms"] = _realm
             vars_data["components_env"]["rhbk"][
                 "keycloak_login_events_realms"
@@ -2979,10 +3194,16 @@ def merge_component(component, cfg):
                 vault_data["rhbk_admin_password"] = QuotedString(str(_admin_password))
                 vault_data["ocp_rhbk_admin_password"] = QuotedString(str(_admin_password))
                 vault_data_changed = True
-            # Client/realm/idp against an existing Keycloak may reuse vault from a
-            # prior install. Fresh OpenShift/standalone installs must supply secrets.
-            _rhbk_installing = rhbk_standalone_selected or not bool(
-                _rhbk_existing_ops.intersection(rhbk_opts_lower)
+            # Explicit Install (alone or with realm/client/…) always validates
+            # installation requirements. Realm/client/idp-only against an existing
+            # Keycloak may reuse vault from a prior install and does not require
+            # a database password. Empty options keep the historic "installing"
+            # default so CLI runs without options still validate admin.
+            _rhbk_explicit_install = "install" in rhbk_opts_lower
+            _rhbk_installing = (
+                rhbk_standalone_selected
+                or _rhbk_explicit_install
+                or not bool(_rhbk_existing_ops.intersection(rhbk_opts_lower))
             )
             if _rhbk_installing and not first_present(
                 vault_data.get("vault_rhbk_admin_password"),
@@ -2993,6 +3214,30 @@ def merge_component(component, cfg):
                     "rhbk",
                     "component_config.rhbk.admin_password",
                 )
+            _db_user = first_present(
+                public_values.get("db_user"),
+                public_values.get("rhbk_db_user"),
+            )
+            if _db_user is not None and str(_db_user).strip():
+                vars_data["rhbk_db_user"] = str(_db_user).strip()
+                vars_data["ocp_rhbk_db_user"] = str(_db_user).strip()
+                vars_data["components_env"]["rhbk"]["rhbk_db_user"] = str(
+                    _db_user
+                ).strip()
+                vars_data_changed = True
+            _pg_size = first_present(
+                public_values.get("postgres_storage_size"),
+                public_values.get("db_storage_size"),
+            )
+            if _pg_size is not None and str(_pg_size).strip():
+                vars_data["postgres_storage_size"] = str(_pg_size).strip()
+                vars_data["components_env"]["rhbk"]["postgres_storage_size"] = str(
+                    _pg_size
+                ).strip()
+                vars_data_changed = True
+            # Database password: Quay-style. Custom value → vault. Blank on
+            # install is allowed — install_rhbk resolves (reuse Secret / generate).
+            # Configuration-only ops never require a database password.
             _db_password = first_present(
                 secret_values.get("db_password"),
                 secret_values.get("rhbk_db_password"),
@@ -3003,26 +3248,16 @@ def merge_component(component, cfg):
                 if str(_db_password).strip() in ("changeme-db", "change-me-db"):
                     raise SystemExit(
                         "rhbk: db_password must not be the historic default "
-                        "'changeme-db'. Set component_config.rhbk.db_password."
+                        "'changeme-db'. Set component_config.rhbk.db_password "
+                        "to a custom value, or leave it blank for automatic "
+                        "management (reuse existing Secret or generate once)."
                     )
                 vars_data["rhbk_db_password"] = vault_ref("vault_rhbk_db_password")
                 vars_data["ocp_rhbk_db_password"] = vault_ref("vault_rhbk_db_password")
                 vault_data["vault_rhbk_db_password"] = QuotedString(str(_db_password).strip())
                 vault_data["rhbk_db_password"] = QuotedString(str(_db_password).strip())
                 vault_data_changed = True
-            if (
-                _rhbk_installing
-                and not rhbk_standalone_selected
-                and not first_present(
-                    vault_data.get("vault_rhbk_db_password"),
-                    vault_data.get("rhbk_db_password"),
-                    vars_data.get("rhbk_db_password"),
-                )
-            ):
-                fail_missing_password(
-                    "rhbk",
-                    "component_config.rhbk.db_password",
-                )
+
             # TLS mode from preflight (edge default; cert-manager or manual PEM opt-in).
             tls_mode = str(
                 first_present(public_values.get("tls_mode"), "edge")
@@ -3421,6 +3656,13 @@ def merge_component(component, cfg):
                 "group_mapper_claim",
                 "group_mapper_group_path",
                 "group_mapper_sync_mode",
+                "group_mapper_groups_dn",
+                "group_mapper_membership_attribute",
+                "group_mapper_membership_attribute_type",
+                "group_mapper_group_name_attribute",
+                "group_mapper_group_object_classes",
+                "group_mapper_preserve_inheritance",
+                "group_mapper_ignore_missing_groups",
                 "federation_name",
                 "federation_provider",
                 "federation_ldap_url",
@@ -3441,17 +3683,40 @@ def merge_component(component, cfg):
             elif "client_scopes" in (preflight.get("component_options") or {}).get("rhbk", []):
                 vars_data["client_scope_name"] = "groups"
                 vars_data["rhbk_client_scope_name"] = "groups"
-            # Build Keycloak ldap_config for rhbk_manage_federation.
-            # Empty form strings must never wipe connectionUrl / bindDn (that left
-            # Keycloak with blank Connection URL / Bind DN while bindCredential stayed set).
-            rhbk_opts = (preflight.get("component_options") or {}).get("rhbk") or []
-            federation_selected = (
-                "federation" in [str(x) for x in rhbk_opts]
-                or bool(str(public_values.get("federation_ldap_url") or "").strip())
-                or bool(str(public_values.get("federation_bind_dn") or "").strip())
-                or bool(str(public_values.get("federation_users_dn") or "").strip())
-                or bool(str(secret_values.get("federation_bind_password") or "").strip())
+            scope_protocol = first_present(
+                public_values.get("client_scope_protocol"),
+                public_values.get("rhbk_client_scope_protocol"),
             )
+            if scope_protocol is not None and str(scope_protocol).strip():
+                vars_data["rhbk_client_scope_protocol"] = str(scope_protocol).strip()
+            elif "client_scopes" in (preflight.get("component_options") or {}).get("rhbk", []):
+                vars_data["rhbk_client_scope_protocol"] = "openid-connect"
+            scope_mapper_name = first_present(
+                public_values.get("client_scope_mapper_name"),
+                public_values.get("rhbk_client_mapper_name"),
+            )
+            if scope_mapper_name is not None and str(scope_mapper_name).strip():
+                vars_data["rhbk_client_mapper_name"] = str(scope_mapper_name).strip()
+            scope_mapper_claim = first_present(
+                public_values.get("client_scope_mapper_claim"),
+                public_values.get("group_mapper_claim"),
+            )
+            if scope_mapper_claim is not None and str(scope_mapper_claim).strip():
+                vars_data["rhbk_client_mapper_claim"] = str(scope_mapper_claim).strip()
+            scope_mapper_type = first_present(
+                public_values.get("client_scope_mapper_claim_type"),
+                public_values.get("rhbk_client_mapper_claim_type"),
+            )
+            if scope_mapper_type is not None and str(scope_mapper_type).strip():
+                vars_data["rhbk_client_mapper_claim_type"] = str(scope_mapper_type).strip()
+            # Build Keycloak ldap_config for rhbk_manage_federation.
+            # Authorization is explicit Step 4 Federation only — never infer from
+            # populated federation_* fields, vault seeds, or collection defaults.
+            # Empty form strings must never wipe connectionUrl / bindDn when
+            # Federation *is* selected (that left Keycloak with blank Connection
+            # URL / Bind DN while bindCredential stayed set).
+            rhbk_opts = [str(x) for x in ((preflight.get("component_options") or {}).get("rhbk") or [])]
+            federation_selected = "federation" in rhbk_opts
             if federation_selected:
                 existing_ldap = vault_data.get("ldap_config")
                 if not isinstance(existing_ldap, dict):
@@ -3466,6 +3731,28 @@ def merge_component(component, cfg):
                 )
                 if rhbk_ldap_federation.merge_ldap_config_into_vault(vault_data, built_ldap):
                     vault_data_changed = True
+                existing_user_mappers = vault_data.get("ldap_user_mappers")
+                if not isinstance(existing_user_mappers, list):
+                    existing_user_mappers = []
+                generated_user_mappers = rhbk_ldap_federation.generated_ldap_user_mappers(
+                    built_ldap,
+                    existing_user_mappers,
+                )
+                if generated_user_mappers != existing_user_mappers:
+                    vault_data["ldap_user_mappers"] = generated_user_mappers
+                    vault_data_changed = True
+                vars_data["ldap_user_mapper_names"] = [
+                    str(item.get("name"))
+                    for item in generated_user_mappers
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                vars_data_changed = True
+                verify_sync = public_values.get("federation_verify_sync")
+                vars_data["rhbk_federation_verify_sync"] = bool(
+                    verify_sync is True
+                    or str(verify_sync or "").strip().lower() in {"1", "true", "yes", "on"}
+                )
+                vars_data_changed = True
                 # Keep bindCredential only in vault. Non-secret keys in vars help
                 # operators inspect Connection URL / Bind DN without opening vault.
                 public_ldap = {
@@ -3478,8 +3765,10 @@ def merge_component(component, cfg):
                     vars_data_changed = True
                 group_cfg = vars_data.get("ldap_group_config")
                 if not isinstance(group_cfg, dict) or not group_cfg:
-                    defaults = rhbk_ldap_federation.freeipa_ldap_group_mapper_defaults(
-                        str(built_ldap.get("usersDn") or "")
+                    defaults = rhbk_ldap_federation.build_ldap_group_mapper_config(
+                        public=public_values,
+                        existing={},
+                        users_dn=str(built_ldap.get("usersDn") or ""),
                     )
                     if defaults.get("groups.dn"):
                         vars_data["ldap_group_config"] = defaults
@@ -3497,6 +3786,135 @@ def merge_component(component, cfg):
                 vars_data["rhbk_federation_name"] = default_fed
                 vault_data["rhbk_federation_name"] = default_fed
                 vault_data_changed = True
+                vars_data_changed = True
+
+            # LDAP Group Mapping can run against an existing provider. Build
+            # ldap_group_config from the form even when Federation is not selected.
+            if "group_mapper" in [str(x) for x in rhbk_opts]:
+                existing_group = vars_data.get("ldap_group_config")
+                if not isinstance(existing_group, dict):
+                    existing_group = {}
+                users_dn = str(
+                    first_present(
+                        public_values.get("federation_users_dn"),
+                        (vault_data.get("ldap_config") or {}).get("usersDn")
+                        if isinstance(vault_data.get("ldap_config"), dict)
+                        else None,
+                        "",
+                    )
+                    or ""
+                )
+                vars_data["ldap_group_config"] = (
+                    rhbk_ldap_federation.build_ldap_group_mapper_config(
+                        public=public_values,
+                        existing=existing_group,
+                        users_dn=users_dn,
+                    )
+                )
+                vars_data_changed = True
+
+            if "idp" in [str(x) for x in rhbk_opts]:
+                idp_alias = first_present(
+                    public_values.get("idp_alias"),
+                    public_values.get("entra_idp_alias"),
+                    public_values.get("idp_name"),
+                )
+                if idp_alias is not None and str(idp_alias).strip():
+                    vars_data["entra_idp_alias"] = str(idp_alias).strip()
+                    vars_data_changed = True
+                idp_client_id = first_present(
+                    public_values.get("idp_client_id"),
+                    public_values.get("entra_client_id"),
+                )
+                if idp_client_id is not None and str(idp_client_id).strip():
+                    vars_data["entra_client_id"] = str(idp_client_id).strip()
+                    vars_data_changed = True
+                discovery = str(
+                    first_present(
+                        public_values.get("idp_discovery_url"),
+                        public_values.get("rhbk_setup_idp_entra_discovery_url"),
+                    )
+                    or ""
+                ).strip()
+                if discovery:
+                    discovery = discovery.rstrip("/")
+                    suffix = "/.well-known/openid-configuration"
+                    if discovery.lower().endswith(suffix):
+                        discovery = discovery[: -len(suffix)]
+                    vars_data["rhbk_setup_idp_entra_discovery_url"] = discovery
+                    vars_data_changed = True
+                idp_secret = first_present(secret_values.get("idp_client_secret"))
+                if idp_secret is not None and str(idp_secret).strip():
+                    vault_data["entra_client_secret"] = QuotedString(str(idp_secret))
+                    vars_data["entra_client_secret"] = vault_ref("entra_client_secret")
+                    vault_data_changed = True
+                    vars_data_changed = True
+
+            if "client_mappers" in [str(x) for x in rhbk_opts]:
+                raw_mappers = public_values.get("application_token_mappers")
+                mapper_rows = raw_mappers if isinstance(raw_mappers, list) else []
+                normalized_mappers = []
+                for row in mapper_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    client_id = str(row.get("client_id") or "").strip()
+                    name = str(row.get("name") or "").strip()
+                    mapper_type = str(
+                        row.get("mapper_type") or row.get("protocolMapper") or ""
+                    ).strip()
+                    if not client_id or not name or not mapper_type:
+                        continue
+                    normalized_mappers.append(
+                        {
+                            "client_id": client_id,
+                            "name": name,
+                            "mapper_type": mapper_type,
+                            "protocolMapper": mapper_type,
+                            "claim": str(row.get("claim") or name).strip(),
+                            "claim_type": str(row.get("claim_type") or "String").strip(),
+                            "user_attribute": str(row.get("user_attribute") or "").strip(),
+                            "claim_value": str(row.get("claim_value") or "").strip(),
+                            "full_path": bool(row.get("full_path", False)),
+                            "protocol": "openid-connect",
+                        }
+                    )
+                if not normalized_mappers:
+                    legacy_name = str(public_values.get("client_mapper_name") or "").strip()
+                    legacy_client = str(
+                        first_present(
+                            public_values.get("client_mapper_client_id"),
+                            public_values.get("client"),
+                        )
+                        or ""
+                    ).strip()
+                    if legacy_name and legacy_client:
+                        normalized_mappers.append(
+                            {
+                                "client_id": legacy_client,
+                                "name": legacy_name,
+                                "mapper_type": (
+                                    "oidc-usermodel-attribute-mapper"
+                                    if str(public_values.get("client_mapper_user_attribute") or "").strip()
+                                    else "oidc-group-membership-mapper"
+                                ),
+                                "protocolMapper": (
+                                    "oidc-usermodel-attribute-mapper"
+                                    if str(public_values.get("client_mapper_user_attribute") or "").strip()
+                                    else "oidc-group-membership-mapper"
+                                ),
+                                "claim": str(public_values.get("client_mapper_claim") or legacy_name).strip(),
+                                "claim_type": str(
+                                    public_values.get("client_mapper_claim_type") or "String"
+                                ).strip(),
+                                "user_attribute": str(
+                                    public_values.get("client_mapper_user_attribute") or ""
+                                ).strip(),
+                                "claim_value": "",
+                                "full_path": False,
+                                "protocol": "openid-connect",
+                            }
+                        )
+                vars_data["rhbk_application_token_mappers"] = normalized_mappers
                 vars_data_changed = True
 
             if not rhbk_standalone_selected:
@@ -5565,6 +5983,13 @@ def merge_component(component, cfg):
                 vars_data["idm_ad_trust_map_ad_admins_group"] = public_values["ad_map_admins_group"]
             if "ad_configure_groups" in public_values:
                 vars_data["idm_ad_trust_configure_groups"] = public_values["ad_configure_groups"]
+            _idm_skip_tls = as_bool(public_values.get("skip_tls_verify"), False)
+            vars_data["idm_skip_tls_verify"] = _idm_skip_tls
+            vars_data["idm_validate_certs"] = not _idm_skip_tls
+            # IdM DNS talks to the IPA API over HTTPS and reads this role knob.
+            vars_data["idm_dns_validate_certs"] = not _idm_skip_tls
+            vars_data["components_env"]["idm"]["skip_tls_verify"] = _idm_skip_tls
+            vars_data["components_env"]["idm"]["validate_certs"] = not _idm_skip_tls
 
         if component == "rhel":
             vars_data.setdefault("components_env", {}).setdefault("rhel", {})
@@ -6339,6 +6764,149 @@ if "ldap_auth" in openshift_options:
         write_yaml(ldap_vault_path, ldap_vault, "0600")
 
 
+def pem_looks_like_certificate(value):
+    return "BEGIN CERTIFICATE" in str(value or "")
+
+
+def decode_ca_pem(value):
+    """Return a PEM certificate bundle from raw PEM or base64. Never fetches a handshake."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if pem_looks_like_certificate(text):
+        return text
+    try:
+        decoded = base64.b64decode(text, validate=False).decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return ""
+    decoded = decoded.strip()
+    return decoded if pem_looks_like_certificate(decoded) else ""
+
+
+def first_ca_pem_from_mapping(cfg):
+    if not isinstance(cfg, dict):
+        return ""
+    for key in (
+        "ocp_oidc_auth_ca_pem",
+        "ca_pem",
+        "idm_ca_bundle_pem",
+        "ca_bundle_pem",
+        "idm_ca_bundle_content_base64",
+    ):
+        pem = decode_ca_pem(cfg.get(key))
+        if pem:
+            return pem
+    idm = cfg.get("idm")
+    if isinstance(idm, dict):
+        pem = decode_ca_pem(
+            first_present(idm.get("ca_bundle_pem"), idm.get("idm_ca_bundle_pem"))
+        )
+        if pem:
+            return pem
+    return ""
+
+
+def read_saved_ca_file(path_value):
+    """Read a previously saved CA file path. Does not open a TLS connection."""
+    raw = str(path_value or "").strip()
+    if not raw:
+        return ""
+    candidate = Path(raw)
+    if not candidate.is_file():
+        project_dir = env_dir.parents[2] if len(env_dir.parents) >= 3 else env_dir
+        candidate = project_dir / raw
+    if not candidate.is_file():
+        return ""
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    text = text.strip()
+    return text if pem_looks_like_certificate(text) else ""
+
+
+def write_oauth_ca_pem(rhbk_vars, pem):
+    if not pem:
+        return
+    rhbk_vars["idm_ca_bundle_pem"] = pem
+    idm_block = rhbk_vars.get("idm")
+    idm_block = dict(idm_block) if isinstance(idm_block, dict) else {}
+    idm_block["ca_bundle_pem"] = pem
+    rhbk_vars["idm"] = idm_block
+
+
+def apply_supporting_rhbk_tls_for_oauth(rhbk_vars, rhbk_cfg, oauth_cfg):
+    """Copy saved in-cluster RHBK TLS/CA settings onto vars the OAuth playbook loads."""
+    rhbk_cfg = rhbk_cfg if isinstance(rhbk_cfg, dict) else {}
+    oauth_cfg = oauth_cfg if isinstance(oauth_cfg, dict) else {}
+    tls_mode = str(first_present(rhbk_cfg.get("tls_mode"), "edge")).strip().lower()
+    if tls_mode not in ("edge", "cert_manager", "ingress_copy", "manual"):
+        tls_mode = "edge"
+    use_cm = as_bool(rhbk_cfg.get("cert_manager"), tls_mode == "cert_manager")
+    use_ingress = as_bool(
+        rhbk_cfg.get("ocp_rhbk_use_default_ingress_cert"),
+        tls_mode == "ingress_copy",
+    )
+    if use_cm:
+        tls_mode = "cert_manager"
+        use_ingress = False
+    elif use_ingress:
+        tls_mode = "ingress_copy"
+        use_cm = False
+    rhbk_vars["tls_mode"] = tls_mode
+    rhbk_vars["cert_manager"] = use_cm
+    rhbk_vars["ocp_rhbk_use_default_ingress_cert"] = use_ingress
+    rhbk_vars["ocp_rhbk_http_edge"] = tls_mode == "edge"
+    issuer_kind = first_present(
+        rhbk_cfg.get("ocp_rhbk_issuer_kind"),
+        rhbk_cfg.get("issuer_kind"),
+        "ClusterIssuer" if use_cm else None,
+    )
+    issuer_name = first_present(
+        rhbk_cfg.get("ocp_rhbk_issuer_name"),
+        rhbk_cfg.get("issuer_name"),
+        "idm-acme" if use_cm else None,
+    )
+    if issuer_kind:
+        rhbk_vars["ocp_rhbk_issuer_kind"] = str(issuer_kind)
+    if issuer_name:
+        rhbk_vars["ocp_rhbk_issuer_name"] = str(issuer_name)
+    namespace = first_present(
+        rhbk_cfg.get("namespace"),
+        rhbk_cfg.get("name_space"),
+        rhbk_cfg.get("keycloak_namespace"),
+        "keycloak",
+    )
+    if namespace:
+        rhbk_vars["name_space"] = str(namespace)
+        rhbk_vars["keycloak_namespace"] = str(namespace)
+        rhbk_vars["ocp_oidc_auth_keycloak_namespace"] = str(namespace)
+    tls_secret = first_present(
+        rhbk_cfg.get("ocp_rhbk_tls_secret_name"),
+        rhbk_cfg.get("rhbk_tls_secret_name"),
+        rhbk_cfg.get("tls_secret_name"),
+        rhbk_cfg.get("tls_secret"),
+        "keycloak-tls-secret",
+    )
+    if tls_secret:
+        rhbk_vars["ocp_rhbk_tls_secret_name"] = str(tls_secret)
+        rhbk_vars["rhbk_tls_secret_name"] = str(tls_secret)
+        rhbk_vars["ocp_oidc_auth_keycloak_tls_secret"] = str(tls_secret)
+
+    cm_cfg = (preflight.get("component_config") or {}).get("cert_manager") or {}
+    explicit_pem = first_ca_pem_from_mapping(oauth_cfg)
+    if explicit_pem:
+        rhbk_vars["ocp_oidc_auth_ca_pem"] = explicit_pem
+        write_oauth_ca_pem(rhbk_vars, explicit_pem)
+        return
+    pem = first_ca_pem_from_mapping(rhbk_cfg) or first_ca_pem_from_mapping(cm_cfg)
+    if not pem and isinstance(cm_cfg, dict):
+        pem = read_saved_ca_file(
+            first_present(cm_cfg.get("idm_ca_bundle_file"), cm_cfg.get("ca_bundle_file"))
+        )
+    write_oauth_ca_pem(rhbk_vars, pem)
+
+
 def apply_openshift_oauth_rhbk():
     """Write the vars the existing ``ocp_oidc_auth`` role reads for OpenShift OIDC.
 
@@ -6351,6 +6919,10 @@ def apply_openshift_oauth_rhbk():
     * Existing / external Keycloak (no RHBK in this run): everything the role needs
       comes from ``openshift.oauth_rhbk``; ``vars_rhbk.yml`` / ``vault_rhbk.yml``
       are created because the OpenShift OAuth playbook loads them.
+    * Saved in-cluster RHBK excluded from this run: connection still comes from
+      ``openshift.oauth_rhbk``, but TLS mode, issuer, namespace, Secret name,
+      verification and applicable IdM CA material are copied onto ``vars_rhbk.yml``.
+      That Keycloak is not classified as external. RHBK is not added to the run.
 
     No Keycloak client is created or changed in either mode (the role only reads
     the client secret), so ``rhbk_client`` / ``rhbk_clients`` are not touched.
@@ -6374,7 +6946,10 @@ def apply_openshift_oauth_rhbk():
         preflight, selected_components, rhbk_vars
     )
     oauth_cfg = openshift.get("oauth_rhbk") or {}
-    external = settings["mode"] == "external"
+    supporting_rhbk = preflight_oidc.supporting_incluster_rhbk(
+        preflight, selected_components
+    )
+    external = settings["mode"] == "external" and not supporting_rhbk
     rhbk_vault = load_yaml(rhbk_vault_path)
     vault_changed = False
 
@@ -6440,6 +7015,47 @@ def apply_openshift_oauth_rhbk():
             rhbk_vars.pop(key, None)
     if "ocp_rhbk_verify_ssl" in own_values:
         rhbk_vars["ocp_rhbk_verify_ssl"] = own_values["ocp_rhbk_verify_ssl"]
+    _rhbk_cfg = (preflight.get("component_config") or {}).get("rhbk") or {}
+    _rhbk_in_run = (
+        "rhbk" in [str(x).strip().lower() for x in (preflight.get("components") or [])]
+        or "rhbk" in [
+            str(x).strip().lower()
+            for x in ((preflight.get("component_apps") or {}).get("openshift") or [])
+        ]
+    )
+    # Focused / external OAuth owns the Keycloak connection. Write the resolved
+    # realm and hostname onto the RHBK keys too, so bootstrap_resolve_component
+    # cannot export the registry default ``rhlab`` over an explicit OAuth realm.
+    # When RHBK is in this run, leave RHBK's own rhbk_* values alone.
+    if not _rhbk_in_run:
+        rhbk_vars["ocp_oidc_auth_owns_connection"] = True
+        if settings.get("realm"):
+            rhbk_vars["rhbk_realm"] = settings["realm"]
+            rhbk_vars["ocp_rhbk_realm"] = settings["realm"]
+        if settings.get("hostname"):
+            rhbk_vars["rhbk_hostname"] = settings["hostname"]
+            rhbk_vars["ocp_rhbk_hostname"] = settings["hostname"]
+    else:
+        rhbk_vars.pop("ocp_oidc_auth_owns_connection", None)
+    if isinstance(_rhbk_cfg, dict) and (_rhbk_in_run or supporting_rhbk):
+        _rhbk_skip_tls = as_bool(_rhbk_cfg.get("skip_tls_verify"), False)
+        rhbk_vars["rhbk_skip_tls_verify"] = _rhbk_skip_tls
+        rhbk_vars["rhbk_verify_ssl"] = not _rhbk_skip_tls
+        if supporting_rhbk and "ocp_rhbk_verify_ssl" not in own_values:
+            rhbk_vars["ocp_rhbk_verify_ssl"] = not _rhbk_skip_tls
+    if supporting_rhbk:
+        apply_supporting_rhbk_tls_for_oauth(rhbk_vars, _rhbk_cfg, oauth_cfg)
+    elif external:
+        # Explicit external Keycloak: honor an explicit CA PEM only. Never copy
+        # cluster / cert-manager / IdM material from an unrelated in-cluster RHBK.
+        for stale_ca in ("idm_ca_bundle_pem",):
+            rhbk_vars.pop(stale_ca, None)
+        idm_block = rhbk_vars.get("idm")
+        if isinstance(idm_block, dict):
+            idm_block.pop("ca_bundle_pem", None)
+        explicit_pem = first_ca_pem_from_mapping(oauth_cfg)
+        if explicit_pem:
+            rhbk_vars["ocp_oidc_auth_ca_pem"] = explicit_pem
     write_yaml(rhbk_vars_path, rhbk_vars, "0644")
 
     for stale_key in (
@@ -6710,6 +7326,87 @@ def apply_minio_keycloak_connection():
 
 
 apply_minio_keycloak_connection()
+
+
+def apply_grafana_oidc_keycloak_connection():
+    """Write Grafana OIDC Keycloak connection for the grafana_oidc job.
+
+    Saved RHBK configuration may supply hostname, realm and admin credentials
+    when Grafana OIDC is configured against that Keycloak. This does not add
+    RHBK to the selected component list and does not create Keycloak clients.
+    """
+    grafana_opts = [
+        str(x).strip().lower()
+        for x in ((preflight.get("component_options") or {}).get("grafana") or [])
+    ]
+    if "standalone" in grafana_opts:
+        return
+    if "oidc" not in grafana_opts and not preflight_oidc.grafana_oidc_is_enabled(preflight):
+        return
+    if preflight_oidc.grafana_oidc_is_explicitly_disabled(preflight):
+        return
+    grafana_vars_path = env_dir / "vars_grafana.yml"
+    if not grafana_vars_path.exists():
+        return
+    settings = preflight_oidc.resolve_grafana_oidc_settings(preflight)
+    grafana_vault_path = env_dir / "vault_grafana.yml"
+    grafana_vars = load_yaml(grafana_vars_path)
+    oidc_cfg = grafana_vars.get("oidc") if isinstance(grafana_vars.get("oidc"), dict) else {}
+    oidc_cfg = copy.deepcopy(oidc_cfg)
+    if settings["hostname"]:
+        oidc_cfg["hostname"] = settings["hostname"]
+        oidc_cfg["keycloak_hostname"] = settings["hostname"]
+    if settings["realm"]:
+        oidc_cfg["realm"] = settings["realm"]
+    oidc_cfg["verify_ssl"] = settings["verify_ssl"]
+    oidc_cfg["skip_tls_verify"] = settings["skip_tls"]
+    oidc_cfg["attach_groups_scope"] = settings.get("attach_groups_scope") is True
+    if settings["ca_pem"]:
+        oidc_cfg["ca_pem"] = settings["ca_pem"]
+    issuer_manual = settings.get("issuer_manual") is True
+    if settings["derived_issuer"] and not issuer_manual:
+        oidc_cfg["issuer"] = settings["derived_issuer"]
+    elif settings["issuer"]:
+        oidc_cfg["issuer"] = settings["issuer"]
+    oidc_cfg.pop("admin_password", None)
+    oidc_cfg.pop("keycloak_mode", None)
+    grafana_vars["oidc"] = oidc_cfg
+    grafana_vars.setdefault("components_env", {}).setdefault("grafana", {})["oidc"] = (
+        copy.deepcopy(oidc_cfg)
+    )
+    write_yaml(grafana_vars_path, grafana_vars, "0644")
+
+    rhbk_in_run = preflight_oidc.rhbk_selected_in_preflight(preflight)
+    if rhbk_in_run:
+        return
+    # grafana_oidc playbook loads vars_rhbk.yml / vault_rhbk.yml even when RHBK
+    # is not selected. Write the supporting connection files. Do not select RHBK.
+    rhbk_vars_path = env_dir / "vars_rhbk.yml"
+    rhbk_vault_path = env_dir / "vault_rhbk.yml"
+    rhbk_vars = load_yaml(rhbk_vars_path)
+    rhbk_vault = load_yaml(rhbk_vault_path)
+    if settings["hostname"] or settings["realm"] or settings["mode"] != "manual":
+        if settings["hostname"]:
+            rhbk_vars["rhbk_hostname"] = settings["hostname"]
+            rhbk_vars["ocp_rhbk_hostname"] = settings["hostname"]
+        if settings["realm"]:
+            rhbk_vars["rhbk_realm"] = settings["realm"]
+            rhbk_vars["ocp_rhbk_realm"] = settings["realm"]
+        if settings["admin_user"]:
+            rhbk_vars["rhbk_admin_user"] = settings["admin_user"]
+            rhbk_vars["ocp_rhbk_admin_user"] = settings["admin_user"]
+        if settings["admin_password"]:
+            rhbk_vault["vault_rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+            rhbk_vault["rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+            rhbk_vault["ocp_rhbk_admin_password"] = QuotedString(str(settings["admin_password"]))
+    rhbk_vars["rhbk_skip_tls_verify"] = settings["skip_tls"]
+    rhbk_vars["rhbk_verify_ssl"] = settings["verify_ssl"]
+    write_yaml(rhbk_vars_path, rhbk_vars, "0644")
+    write_yaml(rhbk_vault_path, rhbk_vault, "0600")
+
+
+apply_grafana_oidc_keycloak_connection()
+sanitize_grafana_generated_secret_files()
 
 quay_vars_path = env_dir / "vars_quay.yml"
 if quay_vars_path.exists():

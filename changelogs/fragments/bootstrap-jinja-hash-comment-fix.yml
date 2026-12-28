@@ -1,0 +1,7 @@
+---
+bugfixes:
+  - >-
+    bootstrap_generate_env_vars - Replace raw ``#`` notes inside Jinja
+    ``set_fact`` folded scalars with Jinja ``{# … #}`` comments. A YAML-looking
+    ``#`` inside ``>-`` is part of the template and Ansible fails with
+    ``unexpected char '#'`` before any component playbooks run.

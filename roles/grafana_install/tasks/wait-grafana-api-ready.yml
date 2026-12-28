@@ -1,0 +1,18 @@
+---
+# yamllint disable rule:line-length
+# Wait until the Grafana HTTP API answers /api/health.
+# Used after install and after OIDC/SMTP CR patches that restart Grafana pods.
+# A timeout is a failure — do not continue into datasource/dashboard API calls.
+- name: Wait for Grafana API to be ready (/api/health)
+  ansible.builtin.uri:
+    url: "https://{{ grafana_install_hostname | default(grafana_hostname) }}/api/health"
+    method: GET
+    validate_certs: "{{ grafana_install_validate_certs | default(grafana_validate_certs | default(false)) }}"
+    status_code: 200
+    return_content: true
+  register: grafana_install_health
+  until:
+    - grafana_install_health.status == 200
+    - (grafana_install_health.json.database | default('ok')) in ['ok', 'connected']
+  retries: 60
+  delay: 5

@@ -237,14 +237,93 @@ def test_zabbix_overlay_rejects_upstream_default_admin_password(tmp_path) -> Non
     assert "zabbix" in result.stderr.lower()
 
 
-def test_rhbk_overlay_requires_admin_and_db_password(tmp_path) -> None:
+def test_rhbk_overlay_requires_admin_password(tmp_path) -> None:
     result = run_overlay(
         tmp_path,
         "rhbk",
         {"hostname": "keycloak.example"},
+        options=["install"],
     )[0]
     assert result.returncode != 0
     assert "no password was provided" in result.stderr
+    assert "admin_password" in result.stderr
+
+
+def test_rhbk_overlay_install_allows_blank_db_password(tmp_path) -> None:
+    """Quay-style: blank DB password is OK; install_rhbk generates or reuses."""
+    result, out_dir = run_overlay(
+        tmp_path,
+        "rhbk",
+        {"hostname": "keycloak.example", "admin_password": "Chosen-admin-1"},
+        options=["install"],
+    )
+    assert result.returncode == 0, result.stderr
+    vault = yaml.safe_load((out_dir / "vault_rhbk.yml").read_text(encoding="utf-8"))
+    assert "vault_rhbk_db_password" not in (vault or {})
+    assert "rhbk_db_password" not in (vault or {})
+
+
+def test_rhbk_overlay_install_plus_realm_requires_admin_not_db(tmp_path) -> None:
+    """Install + Realm must not bypass install validation (admin required)."""
+    missing = run_overlay(
+        tmp_path,
+        "rhbk",
+        {"hostname": "keycloak.example", "realm": "rhlab"},
+        options=["install", "realm"],
+    )[0]
+    assert missing.returncode != 0
+    assert "admin_password" in missing.stderr
+
+    ok, out_dir = run_overlay(
+        tmp_path,
+        "rhbk",
+        {
+            "hostname": "keycloak.example",
+            "realm": "rhlab",
+            "admin_password": "Chosen-admin-1",
+        },
+        options=["install", "realm"],
+    )
+    assert ok.returncode == 0, ok.stderr
+    vault = yaml.safe_load((out_dir / "vault_rhbk.yml").read_text(encoding="utf-8"))
+    assert vault.get("vault_rhbk_admin_password") == "Chosen-admin-1"
+    assert "vault_rhbk_db_password" not in (vault or {})
+
+
+def test_rhbk_overlay_realm_only_skips_db_password(tmp_path) -> None:
+    result, out_dir = run_overlay(
+        tmp_path,
+        "rhbk",
+        {
+            "hostname": "keycloak.example",
+            "realm": "rhlab",
+            "admin_password": "Chosen-admin-1",
+        },
+        options=["realm"],
+    )
+    assert result.returncode == 0, result.stderr
+    vault = yaml.safe_load((out_dir / "vault_rhbk.yml").read_text(encoding="utf-8"))
+    assert "vault_rhbk_db_password" not in (vault or {})
+
+
+def test_rhbk_overlay_custom_db_password_goes_to_vault(tmp_path) -> None:
+    result, out_dir = run_overlay(
+        tmp_path,
+        "rhbk",
+        {
+            "hostname": "keycloak.example",
+            "admin_password": "Chosen-admin-1",
+            "db_password": "Chosen-db-custom-1",
+            "db_user": "keycloak_app",
+        },
+        options=["install"],
+    )
+    assert result.returncode == 0, result.stderr
+    vault = yaml.safe_load((out_dir / "vault_rhbk.yml").read_text(encoding="utf-8"))
+    vars_data = yaml.safe_load((out_dir / "vars_rhbk.yml").read_text(encoding="utf-8"))
+    assert vault.get("vault_rhbk_db_password") == "Chosen-db-custom-1"
+    assert "vault_rhbk_db_password" in str(vars_data.get("rhbk_db_password", ""))
+    assert vars_data.get("rhbk_db_user") == "keycloak_app"
 
 
 def test_rhbk_overlay_rejects_changeme_db(tmp_path) -> None:
@@ -256,6 +335,7 @@ def test_rhbk_overlay_rejects_changeme_db(tmp_path) -> None:
             "admin_password": "Chosen-admin-1",
             "db_password": "changeme-db",
         },
+        options=["install"],
     )[0]
     assert result.returncode != 0
     assert "changeme-db" in result.stderr

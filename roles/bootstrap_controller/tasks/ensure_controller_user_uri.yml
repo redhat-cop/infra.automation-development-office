@@ -1,0 +1,74 @@
+---
+# yamllint disable rule:line-length
+# Ensure one Contoller user via Contoller API (Basic or Bearer).
+# Lookup by username → create when missing. Never overwrite an existing password
+# with an empty value.
+
+- name: Contoller user URI | Require auth facts
+  ansible.builtin.include_tasks: controller_api_auth_facts.yml
+  when: bootstrap_controller_api_root is not defined or (bootstrap_controller_api_root | length) == 0
+
+- name: Contoller user URI | Look up user
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{
+        bootstrap_controller_api_root
+        ~ '/users/?username='
+        ~ (bootstrap_controller_user_username | urlencode)
+      }}
+    method: GET
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [200, 401, 403, 404]
+  register: bootstrap_controller_user_uri_lookup
+  failed_when: false
+
+- name: Contoller user URI | Create when missing
+  no_log: true
+  ansible.builtin.uri:
+    url: "{{ bootstrap_controller_api_root }}/users/"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ bootstrap_controller_user_username }}"
+      password: "{{ bootstrap_controller_user_password }}"
+      email: "{{ bootstrap_controller_user_email | default('') }}"
+      is_superuser: "{{ bootstrap_controller_user_is_superuser | default(false) | bool }}"
+    headers: "{{ bootstrap_controller_api_headers | default({}) }}"
+    url_username: "{{ bootstrap_controller_api_uri_username | default(omit) }}"
+    url_password: "{{ bootstrap_controller_api_uri_password | default(omit) }}"
+    force_basic_auth: "{{ bootstrap_controller_api_force_basic | default(true) }}"
+    validate_certs: "{{ controller_validate_certs | default(false) }}"
+    timeout: "{{ bootstrap_controller_request_timeout | default(120) | int }}"
+    status_code: [201, 200, 400]
+  register: bootstrap_controller_user_uri_create
+  when:
+    - (bootstrap_controller_user_uri_lookup.status | default(0) | int) == 200
+    - (bootstrap_controller_user_uri_lookup.json.count | default(0) | int) < 1
+    - (bootstrap_controller_user_password | default('') | string | length) > 0
+
+- name: Contoller user URI | Fail when lookup unauthorized
+  ansible.builtin.fail:
+    msg: >-
+      Contoller user '{{ bootstrap_controller_user_username }}' lookup failed
+      (HTTP {{ bootstrap_controller_user_uri_lookup.status | default('?') }}).
+  when: (bootstrap_controller_user_uri_lookup.status | default(0) | int) in [401, 403]
+
+- name: Contoller user URI | Fail when create failed
+  ansible.builtin.fail:
+    msg: >-
+      Contoller user '{{ bootstrap_controller_user_username }}' create failed
+      (HTTP {{ bootstrap_controller_user_uri_create.status | default('?') }}).
+  when:
+    - bootstrap_controller_user_uri_create is defined
+    - bootstrap_controller_user_uri_create is not skipped
+    - (bootstrap_controller_user_uri_create.status | default(0) | int) not in [200, 201]
+    - >-
+      'already' not in (
+        bootstrap_controller_user_uri_create.json | default({}) | string | lower
+      )

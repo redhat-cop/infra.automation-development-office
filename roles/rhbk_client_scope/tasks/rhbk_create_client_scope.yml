@@ -127,6 +127,8 @@
         | list | length > 0
       }}
 
+# Shared Client Scopes posts the native Keycloak mapper schema
+# (protocolMapper + config). It uses the Keycloak protocol-mappers API.
 - name: Add groups protocol mapper to client scope
   ansible.builtin.uri:
     url: "{{ rhbk_client_scope_mappers_api }}"
