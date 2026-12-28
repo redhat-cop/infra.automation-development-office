@@ -103,17 +103,25 @@
       }}
   when: (grafana_upload_dashboards_work_items | length) > 0
 
-- name: Wait for Grafana API before dashboard upload
-  ansible.builtin.include_role:
-    name: infra.automation_development_office.grafana_install
-    tasks_from: wait-grafana-api-ready.yml
-  vars:
-    grafana_install_hostname: >-
+# Resolve the hostname before overriding grafana_install_hostname in the
+# included role. Older Ansible versions evaluate default() fallbacks eagerly,
+# which would otherwise make the included role's variable refer to itself.
+- name: Resolve Grafana hostname for dashboard API check
+  ansible.builtin.set_fact:
+    grafana_upload_dashboards_hostname: >-
       {{
         grafana_hostname
         | default(grafana_install_hostname, true)
         | default('')
       }}
+  when: (grafana_upload_dashboards_work_items | length) > 0
+
+- name: Wait for Grafana API before dashboard upload
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.grafana_install
+    tasks_from: wait-grafana-api-ready.yml
+  vars:
+    grafana_install_hostname: "{{ grafana_upload_dashboards_hostname }}"
   when: (grafana_upload_dashboards_work_items | length) > 0
 
 - name: Ensure dashboard destination folders exist

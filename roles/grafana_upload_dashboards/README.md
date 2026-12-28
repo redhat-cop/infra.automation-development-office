@@ -7,6 +7,11 @@ and imports the dashboard with that folder's actual UID. Configure Folders
 does not need to run first. The role waits for Grafana `/api/health`
 before listing datasources, ensuring folders, or uploading dashboards.
 A health timeout still fails the play.
+Before waiting, the role resolves `grafana_hostname`, falling back to
+`grafana_install_hostname` when the primary hostname is missing or empty.
+It stores the resolved value separately and passes it to the health check.
+This uses the same saved configuration for Preflight Without AAP and
+Preflight Using AAP, including on Ansible Core 2.16.
 
 ## Role Author
 
