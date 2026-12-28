@@ -1,0 +1,254 @@
+---
+# yamllint disable rule:line-length
+# Resolve the GitLab chart version after the operator is ready and before
+# dependencies or the GitLab custom resource are created.
+# Discovery uses the cluster API only. The admission webhook is authoritative.
+
+- name: Record the requested GitLab chart version
+  ansible.builtin.set_fact:
+    gitlab_install_chart_requested: >-
+      {{
+        gitlab_install_chart_version
+        | default(chart_version)
+        | default('auto')
+        | string
+        | trim
+      }}
+  changed_when: false
+
+- name: Resolve GitLab API connection for chart discovery
+  ansible.builtin.set_fact:
+    gitlab_install_chart_api_host: >-
+      {{
+        (
+          host
+          | default(api_host)
+          | default(lookup('ansible.builtin.env', 'K8S_AUTH_HOST'), true)
+          | default('', true)
+        )
+        | string
+        | regex_replace('/$', '')
+      }}
+    gitlab_install_chart_api_token: >-
+      {{
+        token
+        | default(lookup('ansible.builtin.env', 'K8S_AUTH_API_KEY'), true)
+        | default('', true)
+      }}
+  changed_when: false
+  no_log: true
+
+- name: Require cluster credentials for GitLab chart discovery
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_chart_api_host | length > 0
+      - gitlab_install_chart_api_token | length > 0
+    fail_msg: >-
+      GitLab chart discovery needs the OpenShift API URL and token already used
+      for this install. Set the playbook OpenShift connection, then rerun.
+      ADO does not guess a chart version.
+
+- name: Look up an existing GitLab custom resource
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_install_chart_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs/gitlab
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_chart_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_existing_cr
+  failed_when: false
+  no_log: true
+
+- name: Fail when the existing GitLab custom resource cannot be read
+  ansible.builtin.fail:
+    msg: >-
+      Could not read the GitLab custom resource in {{ name_space }}.
+      ADO will not treat a lookup failure as a new installation, because that
+      could change the installed chart version.
+  when: gitlab_install_existing_cr.status | default(0) | int not in [200, 404]
+
+- name: Record the installed GitLab chart version
+  ansible.builtin.set_fact:
+    gitlab_install_chart_installed: >-
+      {{
+        (
+          (gitlab_install_existing_cr.json | default({}))['spec']['chart']['version']
+        )
+        | default('', true)
+      }}
+  changed_when: false
+  when: gitlab_install_existing_cr.status | default(0) | int == 200
+
+- name: Record that no GitLab custom resource is installed
+  ansible.builtin.set_fact:
+    gitlab_install_chart_installed: ""
+  changed_when: false
+  when: (gitlab_install_chart_installed | default('') | string | length) == 0
+
+- name: Look up the GitLab Operator CSV
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_install_chart_api_host }}/apis/operators.coreos.com/v1alpha1/namespaces/{{ name_space }}/clusterserviceversions
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_chart_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_operator_csvs
+  failed_when: false
+  no_log: true
+
+- name: Record the installed GitLab Operator version
+  ansible.builtin.set_fact:
+    gitlab_install_operator_version: >-
+      {{
+        (
+          (gitlab_install_operator_csvs.json | default({}))['items']
+          | default([])
+          | selectattr('metadata.name', 'search', 'gitlab-operator')
+          | map(attribute='spec')
+          | map(attribute='version')
+          | list
+          | first
+        )
+        | default('', true)
+      }}
+  changed_when: false
+
+- name: Ask the GitLab admission webhook which chart versions it supports
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_install_chart_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs?dryRun=All
+    method: POST
+    headers:
+      Authorization: "Bearer {{ gitlab_install_chart_api_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      apiVersion: apps.gitlab.com/v1beta1
+      kind: GitLab
+      metadata:
+        name: ado-chart-version-probe
+        namespace: "{{ name_space }}"
+      spec:
+        chart:
+          version: "0.0.1"
+        certmanager:
+          install: false
+        gitlab:
+          rootPassword:
+            valueFrom:
+              secretKeyRef:
+                name: gitlab-root-password-secret
+                key: password
+        router:
+          hostname: "{{ gitlab_install_hostname | default('gitlab.example.test', true) }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 201, 400, 403, 404, 422, 500, 503]
+    return_content: true
+  register: gitlab_install_chart_probe
+  failed_when: false
+  no_log: true
+
+- name: Parse supported GitLab chart versions from admission
+  ansible.builtin.set_fact:
+    gitlab_install_chart_supported: >-
+      {{
+        (
+          gitlab_install_chart_probe.content
+          | default(gitlab_install_chart_probe.msg)
+          | default('')
+        )
+        | infra.automation_development_office.gitlab_chart_supported_versions
+      }}
+  changed_when: false
+
+- name: Resolve the GitLab chart version
+  ansible.builtin.set_fact:
+    gitlab_install_chart_resolution: >-
+      {{
+        gitlab_install_chart_requested
+        | infra.automation_development_office.gitlab_chart_resolve(
+            gitlab_install_chart_installed | default(''),
+            gitlab_install_chart_supported | default([])
+          )
+      }}
+  changed_when: false
+
+- name: Accept an explicit GitLab chart version the webhook allows
+  when:
+    - not (gitlab_install_chart_resolution.ok | bool)
+    - gitlab_install_chart_installed | default('') | length == 0
+    - not (
+        gitlab_install_chart_requested
+        | infra.automation_development_office.gitlab_chart_is_auto
+      )
+    - (gitlab_install_chart_supported | default([]) | length) == 0
+  block:
+    - name: Dry-run the requested GitLab chart version
+      ansible.builtin.uri:
+        url: >-
+          {{ gitlab_install_chart_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs?dryRun=All
+        method: POST
+        headers:
+          Authorization: "Bearer {{ gitlab_install_chart_api_token }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          apiVersion: apps.gitlab.com/v1beta1
+          kind: GitLab
+          metadata:
+            name: ado-chart-version-probe
+            namespace: "{{ name_space }}"
+          spec:
+            chart:
+              version: "{{ gitlab_install_chart_requested }}"
+            certmanager:
+              install: false
+            gitlab:
+              rootPassword:
+                valueFrom:
+                  secretKeyRef:
+                    name: gitlab-root-password-secret
+                    key: password
+            router:
+              hostname: "{{ gitlab_install_hostname | default('gitlab.example.test', true) }}"
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        status_code: [200, 201, 400, 403, 404, 422, 500, 503]
+        return_content: true
+      register: gitlab_install_chart_explicit_probe
+      failed_when: false
+      no_log: true
+
+    - name: Keep the requested GitLab chart version when admission accepts it
+      ansible.builtin.set_fact:
+        gitlab_install_chart_resolution:
+          ok: true
+          version: "{{ gitlab_install_chart_requested }}"
+          mode: explicit
+          reason: >-
+            The GitLab admission webhook accepted chart version
+            {{ gitlab_install_chart_requested }}.
+      when: gitlab_install_chart_explicit_probe.status | default(0) | int in [200, 201]
+
+- name: Fail when the GitLab chart version cannot be resolved
+  ansible.builtin.fail:
+    msg: >-
+      {{ gitlab_install_chart_resolution.reason }}
+      Operator version: {{ gitlab_install_operator_version | default('unknown', true) }}.
+      Discovery uses the configured OpenShift API and does not require public internet access.
+  when: not (gitlab_install_chart_resolution.ok | bool)
+
+- name: Use the resolved GitLab chart version
+  ansible.builtin.set_fact:
+    gitlab_install_chart_version: "{{ gitlab_install_chart_resolution.version }}"
+    chart_version: "{{ gitlab_install_chart_resolution.version }}"
+  changed_when: false
+
+- name: Report the resolved GitLab chart version
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_chart_resolution.reason }}"

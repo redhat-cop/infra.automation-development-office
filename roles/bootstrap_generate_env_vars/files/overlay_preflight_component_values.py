@@ -2091,6 +2091,14 @@ def merge_component(component, cfg):
                     vars_data_changed,
                 ):
                     vars_data_changed = True
+            chart_requested = str(public_values.get("chart_version") or "").strip()
+            if not chart_requested or chart_requested.lower() in ("auto", "detect", "latest"):
+                chart_requested = "auto"
+            vars_data["chart_version"] = chart_requested
+            vars_data["gitlab_install_chart_version"] = chart_requested
+            vars_data.setdefault("components_env", {}).setdefault("gitlab", {})
+            vars_data["components_env"]["gitlab"]["chart_version"] = chart_requested
+            vars_data_changed = True
             standalone_hostname = first_present(public_values.get("standalone_hostname"))
             if gitlab_standalone and standalone_hostname:
                 vars_data["gitlab_hostname"] = str(standalone_hostname)

@@ -14,7 +14,9 @@ gitlab_install_tls_key: ""
 gitlab_install_admin_user: gitlab
 gitlab_install_admin_password: ""
 gitlab_install_root_password: ""
-gitlab_install_chart_version: "10.3.2"
+# auto discovers the versions supported by the installed GitLab Operator.
+# An explicit semantic version is validated against that operator before install.
+gitlab_install_chart_version: "auto"
 # Chart 9.x only: operator-bundled Postgres. Chart 10+ always uses dedicated PG.
 gitlab_install_enable_postgresql: false
 # Dedicated ADO-managed Postgres (Grafana-style RHEL image). Default on.
