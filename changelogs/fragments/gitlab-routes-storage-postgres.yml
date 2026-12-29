@@ -1,0 +1,22 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Removed ``gitlab_install_postgres_reset_data``. The role
+    no longer deletes PostgreSQL data, and older configurations that set it
+    are ignored.
+bugfixes:
+  - >-
+    gitlab_install - Disable Gateway API and Envoy and enable Ingress on
+    chart 10 so GitLab is served through OpenShift Routes.
+  - >-
+    gitlab_install - Stop before reconciliation when an existing PostgreSQL
+    database has a version the GitLab chart does not support.
+  - >-
+    gitlab_install - Keep the StorageClass of an existing Gitaly or
+    PostgreSQL volume on reruns.
+  - >-
+    gitlab_install - Always choose a supported PostgreSQL image for a new
+    managed database instead of falling back to PostgreSQL 15.
+  - >-
+    gitlab_install - Derive the GitLab Agent Server hostname from the GitLab
+    domain instead of using ``kas.example.com``.

@@ -23,6 +23,7 @@ def _load(name, path):
 
 harness = _load("acs_generate_harness", HERE / "test_acs_operator_readiness_playbook.py")
 execution = _load("gitlab_execution", HERE.parent / "roles/test_gitlab_operator_playbook.py")
+tls = _load("gitlab_s3_tls", HERE.parent / "plugins/test_gitlab_s3_tls.py")
 cluster = execution.cluster
 # With two extra runtimes, AAP uses the first and Without AAP uses the second.
 RUNTIMES = dict(zip((True, False), execution.VERSIONS[1:]))
@@ -98,8 +99,17 @@ def test_generated_operator_only_run(work, cluster, using_aap):
 
 @pytest.mark.parametrize("using_aap", [False, True])
 def test_generated_full_install(work, cluster, using_aap):
+    cluster.storage_classes.append(execution.storage_class("shared", "nfs.csi.k8s.io"))
+    ca = tls.make_ca(work)[1].read_text().strip()
     repo = generate(work, using_aap, {
         "root_password": "SYNTHETIC-gitlab-root",
+        "object_storage_tls_verify": False,
+        "object_storage_ca_cert": ca,
+        "storage": "block",
+        "postgres_storage": "shared",
+        "redis_storage_class": "shared",
+        "postgres_image": "registry.redhat.io/rhel9/postgresql-15:latest",
+        "postgres_reset_data": True,
         "chart_version": "10.6.5",
         "object_storage_endpoint": "https://s3.example.test",
         "object_storage_access_key": "access",
@@ -113,5 +123,25 @@ def test_generated_full_install(work, cluster, using_aap):
     run_generated(work, cluster, repo, using_aap)
     chart = execution.chart(cluster)
     assert chart["version"] == "10.6.5"
+    assert values["gitlab_install_object_storage_tls_verify"] is False
+    assert values["gitlab_install_object_storage_ca_cert"] == ca
+    assert chart["values"]["global"]["certificates"]["customCAs"][0]["configMap"] == "gitlab-s3-ca"
+    assert cluster.get("ConfigMap", "gitlab-s3-ca")["data"]["s3-ca.crt"] == ca
     assert chart["values"]["global"]["initialRootPassword"]["secret"] == "gitlab-root-password-secret"
     assert "postgresql-18:" in json.dumps(cluster.get("Deployment", "gitlab-postgresql"))
+    assert "postgres_reset_data" not in json.dumps(values)
+    hosts = chart["values"]["global"]["hosts"]
+    assert hosts["kas"]["name"] == "kas." + hosts["gitlab"]["name"].split(".", 1)[1]
+    assert values["gitlab_install_storage_class"] == "block"
+    assert values["gitlab_install_postgres_storage_class"] == "shared"
+    assert values["gitlab_install_redis_storage_class"] == "shared"
+    assert chart["values"]["gitlab"]["gitaly"]["persistence"]["storageClass"] == "block"
+    assert {c["spec"]["storageClassName"] for c in cluster.list("PersistentVolumeClaim")} == {"shared"}
+    assert chart["values"]["global"]["gatewayApi"]["enabled"] is False
+    assert chart["values"]["global"]["ingress"]["enabled"] is True
+    container = cluster.get("Deployment", "gitlab-postgresql")["spec"]["template"]["spec"]["containers"][0]
+    container["image"] = "registry.redhat.io/rhel9/postgresql-15:latest"
+    cluster.writes.clear()
+    code, out = execution.run_playbook(work, cluster, repo, ENV, ansible=RUNTIMES.get(using_aap, harness.ANSIBLE))
+    assert code != 0 and "is version 15" in out, out
+    assert execution.kinds(cluster) <= {"Namespace"}

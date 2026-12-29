@@ -33,3 +33,17 @@
     label: "{{ item.name }}"
   when: item.document in gitlab_install_object_storage_resolution.write
   no_log: true
+
+# A CA certificate is public. The chart adds it to GitLab's trusted CAs.
+- name: GitLab object storage | Store the S3 CA certificate
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: gitlab-s3-ca
+        namespace: "{{ name_space }}"
+      data:
+        s3-ca.crt: "{{ gitlab_install_object_storage_resolution.ca_cert }}"
+  when: gitlab_install_object_storage_resolution.write_ca | default(false) | bool

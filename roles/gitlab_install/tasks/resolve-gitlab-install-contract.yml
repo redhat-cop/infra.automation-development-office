@@ -97,36 +97,40 @@
       {{ gitlab_install_storage_classes.json['items'] | default([]) }}
   changed_when: false
 
-- name: Use the cluster default storage class when none was selected
+- name: Look up an existing Gitaly volume
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/persistentvolumeclaims/repo-data-gitlab-gitaly-0"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_gitaly_pvc
+
+# Order: requested, recorded in the installed CR, existing Gitaly PVC, cluster default.
+- name: Choose the Gitaly storage class
   ansible.builtin.set_fact:
-    gitlab_install_storage_class: >-
+    gitlab_install_gitaly_plan: >-
       {{
-        gitlab_install_storage_class_resources
-        | default([])
-        | infra.automation_development_office.gitlab_default_storage_class
+        {
+          'requested': gitlab_install_storage_class_requested,
+          'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
+          'pvc': gitlab_install_gitaly_pvc.json if (gitlab_install_gitaly_pvc.status | int) == 200 else {},
+          'classes': gitlab_install_storage_class_resources
+        }
+        | infra.automation_development_office.gitlab_gitaly_storage_plan
       }}
-  when: (gitlab_install_storage_class | default('') | string | trim | length) == 0
   changed_when: false
 
-- name: Preserve the existing GitLab storage class when none was requested
+- name: Fail when the existing Gitaly volume would have to move
+  ansible.builtin.fail:
+    msg: "{{ gitlab_install_gitaly_plan.reason }}"
+  when: not (gitlab_install_gitaly_plan.ok | bool)
+
+- name: Use the chosen Gitaly storage class
   ansible.builtin.set_fact:
-    gitlab_install_storage_class: >-
-      {{
-        (
-          gitlab_install_existing_gitlab.json
-          | default({})
-          | infra.automation_development_office.gitlab_existing_cr_facts
-        ).storage_class
-      }}
-  when:
-    - (gitlab_install_existing_gitlab.status | default(0) | int) == 200
-    - (gitlab_install_storage_class_requested | default('') | length) == 0
-    - >-
-        (
-          gitlab_install_existing_gitlab.json
-          | default({})
-          | infra.automation_development_office.gitlab_existing_cr_facts
-        ).storage_class | length > 0
+    gitlab_install_storage_class: "{{ gitlab_install_gitaly_plan.storage_class }}"
   changed_when: false
 
 - name: Fail when no storage class is available for GitLab persistent data
@@ -156,7 +160,9 @@
 
 - name: Fail when the selected storage class is not suitable for Gitaly
   ansible.builtin.fail:
-    msg: "{{ gitlab_install_gitaly_storage_check.reason }}"
+    msg: >-
+      {{ gitlab_install_gitaly_storage_check.reason }}
+      {{ 'The existing Gitaly volume was left unchanged. Moving it requires a manual migration.' if (gitlab_install_gitaly_pvc.status | int) == 200 else '' }}
   when:
     - gitlab_install_gitaly_storage_check is defined
     - not (gitlab_install_gitaly_storage_check.ok | bool)

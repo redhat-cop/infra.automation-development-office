@@ -75,6 +75,13 @@ def test_gitlab_install_never_force_deletes_pods():
         assert "grace_period_seconds" not in body and "recover_stuck" not in body, path
 
 
+def test_gitlab_install_never_resets_postgres():
+    for path in [DEFAULTS, *MAIN.parent.glob("*.yml")]:
+        body = path.read_text(encoding="utf-8")
+        assert "postgres_reset_data" not in body and "postgresql-15" not in body, path
+    assert "state: absent" not in POSTGRES.read_text(encoding="utf-8")
+
+
 def test_postgres_does_not_reuse_root_password():
     text = POSTGRES.read_text(encoding="utf-8")
     assert "gitlab_install_admin_password" not in text

@@ -36,7 +36,7 @@ CHARTS = {
 }
 PLURALS = {"subscriptions": "Subscription", "clusterserviceversions": "ClusterServiceVersion",
            "installplans": "InstallPlan", "gitlabs": "GitLab", "secrets": "Secret",
-           "deployments": "Deployment", "pods": "Pod", "nodes": "Node",
+           "deployments": "Deployment", "configmaps": "ConfigMap", "pods": "Pod", "nodes": "Node",
            "persistentvolumeclaims": "PersistentVolumeClaim"}
 APP = {"root_password": "SYNTHETIC-root"}
 S3 = {"gitlab_install_object_storage_endpoint": "https://s3.example.test",
@@ -63,6 +63,11 @@ def obj(kind, name, **rest):
     return {"kind": kind, "metadata": {"name": name, "namespace": NS, "resourceVersion": "7"}, **rest}
 
 
+def storage_class(name, provisioner, default=False):
+    return {"metadata": {"name": name, "annotations": {
+        "storageclass.kubernetes.io/is-default-class": str(default).lower()}}, "provisioner": provisioner}
+
+
 class Cluster:
     def __init__(self, catalog="certified-operators", channel="stable", extra_plan_csv="", catalog_status=200):
         self.objects, self.writes = {}, []
@@ -70,7 +75,9 @@ class Cluster:
         self.extra_plan_csv, self.catalog_status = extra_plan_csv, catalog_status
         self.version = ""
         self.pg_version = "170006"
+        self.pg_pod_rejected = False
         self.s3_up = True
+        self.storage_classes = [storage_class("block", "rbd.csi.ceph.com", default=True)]
         # An unrelated pending InstallPlan that must never be approved.
         self.put(obj("InstallPlan", "install-other", spec={"approved": False, "clusterServiceVersionNames": ["other.v1.0.0"]},
                      status={"phase": "RequiresApproval"}))
@@ -134,6 +141,8 @@ class Cluster:
         if args.get("state") == "absent":
             self.objects.pop((kind, name), None)
             return {"changed": True}
+        if kind == "Pod" and self.pg_pod_rejected:
+            return {"failed": True, "msg": "pod rejected"}
         self.writes.append((kind, name))
         if kind == "Subscription":
             self.subscribe(item)
@@ -164,8 +173,7 @@ class Cluster:
             schema = {"properties": {"spec": {"properties": {"chart": {}}}}}
             return 200, {"spec": {"versions": [{"name": "v1beta1", "schema": {"openAPIV3Schema": schema}}]}}
         if parts[-1] == "storageclasses":
-            return 200, {"items": [{"metadata": {"name": "block", "annotations": {
-                "storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "rbd.csi.ceph.com"}]}
+            return 200, {"items": self.storage_classes}
         if method == "POST" and parts[-1] == "subscriptions":
             self.writes.append(("Subscription", body["metadata"]["name"]))
             self.subscribe(body)
@@ -215,7 +223,7 @@ def cluster():
     server.server_close()
 
 
-def run_playbook(work, cluster, repo, env_name, extra=None, ansible=ANSIBLE):
+def run_playbook(work, cluster, repo, env_name, extra=None, ansible=ANSIBLE, flags=()):
     if not ansible or not Path(ansible).exists():
         pytest.skip(f"{ansible} is not installed")
     base = work / "run-collections/ansible_collections"
@@ -236,7 +244,7 @@ def run_playbook(work, cluster, repo, env_name, extra=None, ansible=ANSIBLE):
            "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ANSIBLE_CONFIG", None)
     result = subprocess.run([ansible, "-i", "localhost,", "-c", "local", str(repo / PLAYBOOK),
-                             "-e", json.dumps(overrides)],
+                             "-e", json.dumps(overrides), *flags],
                             cwd=work, env=env, text=True, capture_output=True, timeout=240, check=False)
     return result.returncode, result.stdout + result.stderr
 
@@ -251,11 +259,11 @@ def run(tmp_path, cluster):
     (group / "infra_config_vars.yml").write_text("app_domain: apps.example.test\n")
     (group / "vault_openshift.yml").write_text("{}\n")
 
-    def _run(values, ansible=ANSIBLE):
+    def _run(values, ansible=ANSIBLE, flags=()):
         values = dict(values)
         (group / "vault_gitlab.yml").write_text(yaml.safe_dump({"gitlab_install_root_password": values.pop("root_password", "")}))
         (group / "vars_gitlab.yml").write_text(yaml.safe_dump(values))
-        return run_playbook(tmp_path, cluster, repo, "test", ansible=ansible)
+        return run_playbook(tmp_path, cluster, repo, "test", ansible=ansible, flags=flags)
     return _run
 
 

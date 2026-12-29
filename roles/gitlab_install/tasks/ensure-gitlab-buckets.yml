@@ -15,6 +15,7 @@
         S3_ENDPOINT: "{{ gitlab_install_object_storage_resolution.endpoint }}"
         S3_REGION: "{{ gitlab_install_object_storage_resolution.region }}"
         S3_TLS_VERIFY: "{{ gitlab_install_object_storage_resolution.tls_verify | bool | ternary('true', 'false') }}"
+        S3_CA_CERT: "{{ gitlab_install_object_storage_resolution.ca_cert | default('') }}"
         S3_PATH_STYLE: "{{ gitlab_install_object_storage_resolution.path_style | bool | ternary('true', 'false') }}"
         S3_CREATE_BUCKETS: "{{ gitlab_install_object_storage_resolution.create_buckets | bool | ternary('true', 'false') }}"
         S3_BUCKETS: "{{ gitlab_install_object_storage_resolution.buckets.values() | list | join(',') }}"
@@ -111,7 +112,7 @@
   ansible.builtin.fail:
     msg: >-
       GitLab object storage bucket check failed for {{ gitlab_install_object_storage_resolution.endpoint }}.
-      Check the endpoint, keys, region, and addressing style, and confirm these buckets exist:
+      Check the endpoint, keys, region, addressing style, and S3 certificate trust, and confirm these buckets exist:
       {{ gitlab_install_object_storage_resolution.buckets.values() | list | join(', ') }}.
       ADO creates missing buckets only when gitlab_install_object_storage_create_buckets is true.
       {{

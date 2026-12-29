@@ -22,11 +22,8 @@
         gitlab_install_postgres_user
         | default(gitlab_install_admin_user | default('gitlab'))
       }}
-    gitlab_install_pg_image_ref: >-
-      {{
-        gitlab_install_postgres_image
-        | default('registry.redhat.io/rhel9/postgresql-15:latest')
-      }}
+    # Chosen for the resolved chart in resolve-gitlab-postgres.yml.
+    gitlab_install_pg_image_ref: "{{ gitlab_install_postgres_image }}"
     gitlab_install_pg_pvc_size: >-
       {{
         gitlab_install_postgres_storage_size
@@ -167,36 +164,6 @@
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 
-- name: GitLab Postgres | Reset Deployment+PVC when requested
-  when:
-    - gitlab_install_database_provision | default(true) | bool
-    - gitlab_install_postgres_reset_data | default(false) | bool
-    - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
-  block:
-    - name: GitLab Postgres | Delete Deployment for data reset
-      kubernetes.core.k8s:
-        validate_certs: "{{ gitlab_install_validate_certs }}"
-        state: absent
-        api_version: apps/v1
-        kind: Deployment
-        name: "{{ gitlab_install_pg_resource_name }}"
-        namespace: "{{ name_space }}"
-        wait: true
-        wait_timeout: 120
-      failed_when: false
-
-    - name: GitLab Postgres | Delete PVC for data reset
-      kubernetes.core.k8s:
-        validate_certs: "{{ gitlab_install_validate_certs }}"
-        state: absent
-        api_version: v1
-        kind: PersistentVolumeClaim
-        name: "{{ gitlab_install_pg_resource_name }}"
-        namespace: "{{ name_space }}"
-        wait: true
-        wait_timeout: 180
-      failed_when: false
-
 - name: GitLab Postgres | Create PVC
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
@@ -218,6 +185,8 @@
             storage: "{{ gitlab_install_pg_pvc_size }}"
   when:
     - (gitlab_install_pg_plan.mode | default('create')) != 'keep'
+    # An existing PVC keeps its StorageClass and size.
+    - ((gitlab_install_pg_lookup.results | default([{}, {}, {}]))[2].status | default(404) | int) != 200
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 
@@ -398,6 +367,5 @@
             | default([])
             | infra.automation_development_office.gitlab_sanitize_pod_status
           }}
-          If the PVC still has leftover data from a prior CrashLoop, re-run with
-          -e gitlab_install_postgres_reset_data=true (deletes Deployment+PVC) or
-          manually delete pvc/{{ gitlab_install_pg_resource_name }} in {{ name_space }}.
+          Inspect the pod logs and pvc/{{ gitlab_install_pg_resource_name }}, correct
+          the cause outside ADO, then rerun. ADO does not delete database data.

@@ -47,14 +47,15 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_operator_channel` | Operator channel. Empty uses `stable`, or the catalog default. |
 | `gitlab_install_operator_only` | Stop the generated playbook after the operator is ready and report supported charts. Default: `false`. |
 | `gitlab_install_chart_version` | GitLab chart version. Default: `auto`. Existing GitLab keeps its installed chart version. |
-| `gitlab_install_storage_class` | StorageClass for GitLab persistent data. When empty, the role uses the existing GitLab class or the single cluster default. |
+| `gitlab_install_storage_class` | StorageClass for Gitaly. NFS is refused. When empty, the role uses the existing GitLab class, the class of the existing Gitaly PVC, or the single cluster default. |
 | `gitlab_install_storage_size` | Gitaly persistent volume size. Default: `50Gi`. |
 | `gitlab_install_object_storage_endpoint` | Full URL of an existing S3-compatible service, such as `https://s3.example.com`. Required for new installs. Leave empty on reruns to keep the installed connection. |
 | `gitlab_install_object_storage_access_key` | S3 access key. Stored in a Secret. |
 | `gitlab_install_object_storage_secret_key` | S3 secret key. Stored in a Secret. |
 | `gitlab_install_object_storage_region` | S3 region. Default: `us-east-1`. |
 | `gitlab_install_object_storage_path_style` | Use path-style addressing. Set `false` for virtual-hosted addressing. Default: `true`. |
-| `gitlab_install_object_storage_tls_verify` | Verify the S3 certificate during the bucket check and backups. Default: `true`. |
+| `gitlab_install_object_storage_tls_verify` | Verify the S3 certificate. `false` skips verification for the bucket check, registry, and backups only. Default: `true`. |
+| `gitlab_install_object_storage_ca_cert` | PEM CA certificate trusted for the S3 connection. Default: empty. |
 | `gitlab_install_object_storage_buckets` | Optional bucket name overrides keyed by `artifacts`, `lfs`, `uploads`, `packages`, `registry`, `backups`, and `tmp`. |
 | `gitlab_install_object_storage_create_buckets` | Create missing buckets. Default: `false`. |
 | `gitlab_install_object_storage_keep_existing` | Keep the installed GitLab connection and fail when none exists. Default: `false`. |
@@ -64,10 +65,12 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_postgres_host` | External PostgreSQL `host` or `host:port` when managed PostgreSQL is disabled. |
 | `gitlab_install_postgres_password` | PostgreSQL password. Optional and generated when empty for managed PostgreSQL; required for a new external connection. Reruns keep Secret `gitlab-db-secret`. |
 | `gitlab_install_postgres_image` | PostgreSQL container image. Empty (default) selects a pinned image for the chart: PostgreSQL 16 for 9.x, PostgreSQL 18 for 10.x. |
+| `gitlab_install_postgres_storage_class` | StorageClass for dedicated PostgreSQL. Empty uses `gitlab_install_storage_class`. |
 | `gitlab_install_postgres_storage_size` | PVC size for dedicated PostgreSQL. Default: `10Gi`. |
 | `gitlab_install_redis_provision` | Provision ADO-managed Redis. Default: `true`. |
 | `gitlab_install_redis_host` | External Redis host when managed Redis is disabled. |
 | `gitlab_install_redis_image` | Redis container image. Default: `registry.redhat.io/rhel9/redis-7:latest`. |
+| `gitlab_install_redis_storage_class` | StorageClass for dedicated Redis. Empty uses `gitlab_install_storage_class`. |
 | `gitlab_install_redis_storage_size` | PVC size for dedicated Redis. Default: `8Gi`. |
 | `gitlab_install_tls_mode` | `edge`, `cert_manager`, `existing_secret`, or `manual`. Default: `edge`. |
 | `gitlab_install_tls_issuer_name` | cert-manager Issuer or ClusterIssuer name. Required only for `cert_manager`. |
@@ -76,7 +79,6 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_tls_crt` | Manual certificate PEM. Required only for `manual`. |
 | `gitlab_install_tls_key` | Manual private key PEM. Required only for `manual`. |
 | `gitlab_install_disconnected` | When `true`, public dependency images must be overridden with mirrored pins. Default: `false`. |
-| `gitlab_install_postgres_reset_data` | When `true`, delete the `gitlab-postgresql` Deployment and PVC before recreate. Default: `false`. |
 
 ### Auth via environment (optional)
 
@@ -150,18 +152,22 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
 - Upstream GitLab chart 9.x supports bundled PostgreSQL, Redis, MinIO, and Prometheus, or external services. ADO supports only the external layout for new installs. It disables the bundled services and uses the same dependencies as chart 10, because the bundled MinIO images are no longer published on Docker Hub and early 9.x charts reference removed Bitnami images.
 - New installs pass Secret `gitlab-root-password-secret` through `global.initialRootPassword`. Reruns keep the installed reference and Secret. A GitLab installed before this fix keeps the password the chart generated in `gitlab-gitlab-initial-root-password`.
 - PostgreSQL ranges follow the [GitLab requirements](https://docs.gitlab.com/install/requirements/#postgresql): chart 9.x (GitLab 18) supports 16.5 through 17.x, and chart 10.x (GitLab 19) supports 17.x through 18.x. GitLab's [deprecation notes](https://docs.gitlab.com/update/deprecations/#support-for-postgresql-17) confirm PostgreSQL 18 for external databases from 19.0. New managed databases use `registry.redhat.io/rhel9/postgresql-16:9.9-1798090327` or `registry.redhat.io/rhel9/postgresql-18:9.9-1798088098`.
-- A custom image whose name shows an incompatible version is refused. If the name shows no version, the role continues and you must confirm compatibility. The earlier default `postgresql-15:latest` is treated as unset.
+- A custom image whose name shows an incompatible version is refused. If the name shows no version, the role continues and you must confirm compatibility. The earlier default `postgresql-15:latest` is treated as unset. Every new managed database gets an image supported by the resolved chart.
 - For a new external database, a temporary Pod reads the server version before dependencies are created. The server must already have database `gitlabhq_production` and user `gitlab`.
-- Existing PostgreSQL Deployments, PVCs, and credentials are left unchanged. The role never upgrades or migrates a database.
+- Every rerun checks the version of an existing PostgreSQL before reconciliation. The role reads it from the managed image name. For an external database, or a managed image that names no version, a temporary Pod queries the server with the Secret the installed GitLab uses. An unsupported version or an unreachable server stops the run. Upgrade or replace the database outside ADO, then rerun.
+- Existing PostgreSQL Deployments, PVCs, and credentials are left unchanged. The role never upgrades, migrates, or resets a database.
 - The chart 9.x values were rendered with Helm against charts 9.0.0 and 9.11.4. They have not been verified on a live cluster. Charts older than 9 are refused for new installs.
 - A chart 9.x GitLab installed by an earlier release keeps its bundled dependencies.
+- Gitaly needs block storage or another filesystem with reliable POSIX file locking. The role refuses a StorageClass whose provisioner contains `nfs`. PostgreSQL and Redis may use a different class, including NFS. The role does not provision storage. An existing Gitaly PVC (`repo-data-gitlab-gitaly-0`) keeps its class.
 - Persistent GitLab data uses PVCs. The role fails if an existing Redis Deployment still uses `emptyDir`.
 - Object storage must come from an existing S3-compatible service. A persistent volume StorageClass does not replace S3. This role never deploys, changes, or removes an object storage service.
 - Before writing connection Secrets, a Job checks that the required buckets exist. It creates missing buckets only when `gitlab_install_object_storage_create_buckets` is `true`.
-- Disabling `gitlab_install_object_storage_tls_verify` affects only the bucket check and backups. GitLab and its registry always verify S3 certificates, so use a trusted certificate or an in-cluster HTTP endpoint.
+- Setting `gitlab_install_object_storage_tls_verify` to `false` keeps HTTPS and skips verification for the bucket check, the registry (`skipverify`), and backups (`check_ssl_certificate`). GitLab object storage in Rails and Workhorse has no supported skip option and still verifies, so the role reports that limitation. For a private or self-signed certificate, set `gitlab_install_object_storage_ca_cert`. The role stores it in ConfigMap `gitlab-s3-ca`, trusts it in the bucket check, and adds it to `global.certificates.customCAs`, which GitLab uses for its outbound connections. Reruns keep an installed CA and do not rewrite installed connection Secrets. These settings do not affect OpenShift API or Route TLS.
 - An installed GitLab keeps its connection Secrets, credentials, buckets, and data. MinIO resources created by earlier releases (`gitlab-object-storage`, `gitlab-minio`) are left running and untouched. Every rerun validates the referenced Secrets and checks the installed connection from inside the cluster. An unavailable service stops the run and leaves the connection unchanged. Connections without an explicit endpoint and static keys are kept without that check.
 - If an installed GitLab's connection Secret is missing, supply the S3 endpoint and keys it used. The role recreates only the missing Secrets and refuses an endpoint or bucket that differs from surviving settings. A missing registry or backup Secret is recreated from the installed connection. Existing Secrets are never overwritten.
 - If GitLab pods are on NotReady or unreachable nodes, the role stops and names the pods and nodes. It never repairs nodes or force-deletes pods. The check is skipped when the credentials cannot list nodes.
+- GitLab is served through OpenShift Routes, which OpenShift creates from Ingress objects. Chart 10 defaults to Gateway API with Envoy, so the role sets `global.gatewayApi.enabled`, `installEnvoy`, and `configureCertmanager` to `false` and `global.ingress.enabled` to `true`. Chart 9.x already defaults to Ingress. The role installs no ingress controller, Gateway API operator, or CRDs. These values were rendered with Helm for charts 9.0.0, 9.11.4, 10.0.0, and 10.7.0 in every TLS mode and have not been verified on a live cluster.
+- The chart enables GitLab Agent Server (KAS) by default. The role sets its host to `kas.<domain>`, using the same domain as `registry.<domain>`, and agents connect over `wss://`. Its Ingress uses the same TLS settings as the other GitLab Ingresses. The role verifies only the main GitLab Route, and a cert-manager certificate covers only the GitLab hostname.
 - TLS mode `edge` uses the OpenShift ingress certificate. Other modes create or reuse a Secret and then configure the Route. A Secret alone does not configure the Route.
 - Disconnected installs must supply mirrored operator, chart, and workload images. Configurable image variables do not by themselves make the install disconnected-ready.
 - Existing chart versions, PVCs, Secrets, and endpoints are preserved. Requested changes that need a data migration fail with a clear message.

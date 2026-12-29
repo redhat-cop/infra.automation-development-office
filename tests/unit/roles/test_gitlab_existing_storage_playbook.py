@@ -1,7 +1,9 @@
 """Reruns against an installed GitLab: storage validation and node diagnostics."""
 
+import base64
 import copy
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -72,3 +74,27 @@ def test_unhealthy_node_is_reported_and_pods_are_kept(run, cluster):
     code, out = run({**ex.APP, "gitlab_install_recover_stuck_pods": True})
     assert code != 0 and "gitlab-gitaly-0 (Terminating) on node worker-1" in out, out
     assert cluster.get("Pod", "gitlab-gitaly-0") and ex.kinds(cluster) <= {"Namespace"}
+
+
+@pytest.mark.parametrize("ansible,version", [(ex.VERSIONS[0], {}), (ex.VERSIONS[-1], {**ex.pin("3.0.0"), "gitlab_install_chart_version": "9.11.4"})])
+def test_s3_tls_settings_are_applied_and_kept(run, cluster, tmp_path, ansible, version):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(tmp_path / "k"),
+                    "-out", str(tmp_path / "c"), "-days", "2", "-subj", "/CN=test-ca"], check=True, capture_output=True)
+    ca = (tmp_path / "c").read_text().strip()
+
+    def read(key, name="config"):
+        return base64.b64decode(cluster.get(*key)["data"][name]).decode()
+
+    code, out = run({**FULL, **version, "gitlab_install_object_storage_tls_verify": False, "gitlab_install_object_storage_ca_cert": ca}, ansible)
+    assert code == 0 and "still verifies" in out, out
+    check = ("Secret", "gitlab-bucket-ensure")
+    assert read(check, "S3_TLS_VERIFY") == "false" and read(check, "S3_CA_CERT") == ca
+    assert "skipverify: true" in read(REG) and "check_ssl_certificate = False" in read(BACKUP)
+    assert "https://s3.example.test" in read(CONN, "connection")
+    trusted = ex.chart(cluster)["values"]["global"]["certificates"]
+    assert trusted == {"customCAs": [{"configMap": "gitlab-s3-ca", "keys": ["s3-ca.crt"]}]}
+    cluster.writes.clear()
+    code, out = run(ex.APP, ansible)
+    assert code == 0, out
+    assert read(check, "S3_CA_CERT") == ca and ("ConfigMap", "gitlab-s3-ca") not in cluster.writes
+    assert ex.chart(cluster)["values"]["global"]["certificates"] == trusted

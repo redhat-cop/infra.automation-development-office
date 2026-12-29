@@ -56,6 +56,8 @@ def test_retired_dedicated_mode_is_dropped(tmp_path: Path) -> None:
         "object_storage_storage_size": "20Gi",
         "tls_mode": "edge",
         "recover_stuck_pods": True,
+        "postgres_reset_data": True,
+        "gitlab_install_postgres_reset_data": True,
         "storage_size": "50Gi",
     })
     text = json.dumps(data)
@@ -67,6 +69,7 @@ def test_retired_dedicated_mode_is_dropped(tmp_path: Path) -> None:
     assert data["gitlab_install_tls_mode"] == "edge"
     assert data["gitlab_install_storage_size"] == "50Gi"
     assert "recover_stuck_pods" not in text
+    assert "postgres_reset_data" not in text
     assert "unit-test-password" in vault_text
 
 
@@ -99,12 +102,14 @@ def test_s3_connection_settings_are_generated(tmp_path: Path) -> None:
         "object_storage_endpoint": "https://s3.example.test",
         "object_storage_region": "eu-west-1",
         "object_storage_tls_verify": False,
+        "object_storage_ca_cert": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
         "object_storage_path_style": False,
         "object_storage_buckets": {"lfs": "corp-lfs", "tmp": ""},
     })
     assert data["gitlab_install_object_storage_endpoint"] == "https://s3.example.test"
     assert data["gitlab_install_object_storage_region"] == "eu-west-1"
     assert data["gitlab_install_object_storage_tls_verify"] is False
+    assert data["gitlab_install_object_storage_ca_cert"] == "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
     assert data["gitlab_install_object_storage_path_style"] is False
     assert data["gitlab_install_object_storage_buckets"] == {"lfs": "corp-lfs"}
 

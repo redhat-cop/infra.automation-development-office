@@ -2338,6 +2338,7 @@ def merge_component(component, cfg):
                 s3_vars = {
                     "endpoint": s3_endpoint,
                     "tls_verify": as_bool(public_values.get("object_storage_tls_verify"), True),
+                    "ca_cert": str(public_values.get("object_storage_ca_cert") or "").strip(),
                     "path_style": as_bool(public_values.get("object_storage_path_style"), True),
                     "buckets": {
                         str(key): str(value).strip()
@@ -2357,10 +2358,11 @@ def merge_component(component, cfg):
                 vars_data["gitlab_install_object_storage_create_buckets"] = as_bool(
                     public_values.get("object_storage_create_buckets"), False
                 )
-                # Pod recovery is retired from GitLab installation.
-                for target in (vars_data, gitlab_env, gitlab_cfg):
-                    target.pop("recover_stuck_pods", None)
-                    target.pop("gitlab_install_recover_stuck_pods", None)
+                # Pod recovery and database reset are retired from GitLab installation.
+                for retired in ("recover_stuck_pods", "postgres_reset_data"):
+                    for target in (vars_data, gitlab_env, gitlab_cfg):
+                        target.pop(retired, None)
+                        target.pop(f"gitlab_install_{retired}", None)
                 connectivity = str(
                     preflight.get("connectivity")
                     or preflight.get("deployment_mode")

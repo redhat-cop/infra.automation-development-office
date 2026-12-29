@@ -37,6 +37,18 @@
   no_log: true
   when: gitlab_install_object_existing_cr | length > 0
 
+- name: GitLab object storage | Read the installed S3 CA certificate
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/configmaps/gitlab-s3-ca"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_object_ca_lookup
+  when: gitlab_install_object_existing_cr | length > 0
+
 - name: GitLab object storage | Resolve the S3 connection
   ansible.builtin.set_fact:
     gitlab_install_object_storage_resolution: >-
@@ -53,6 +65,8 @@
           'region': gitlab_install_object_storage_region | default('us-east-1'),
           'path_style': gitlab_install_object_storage_path_style | default(true),
           'tls_verify': gitlab_install_object_storage_tls_verify | default(true),
+          'ca_cert': gitlab_install_object_storage_ca_cert | default(''),
+          'installed_ca_cert': (gitlab_install_object_ca_lookup.json.data | default({}))['s3-ca.crt'] | default('') if (gitlab_install_object_ca_lookup.status | default(0) | int) == 200 else '',
           'create_buckets': gitlab_install_object_storage_create_buckets | default(false),
           'buckets': gitlab_install_object_storage_buckets | default({}),
           'keep_existing': gitlab_install_object_storage_keep_existing | default(false)

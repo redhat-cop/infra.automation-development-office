@@ -1,0 +1,8 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Trust a custom CA for the S3 connection with
+    ``gitlab_install_object_storage_ca_cert``.
+  - >-
+    gitlab_install - Apply ``gitlab_install_object_storage_tls_verify=false``
+    to the registry and report that GitLab object storage still verifies.

@@ -33,9 +33,9 @@
           'host': gitlab_install_postgres_host | default(''),
           'port': gitlab_install_postgres_port | default(5432),
           'has_password': (gitlab_install_postgres_password | default('') | string | length) > 0,
-          'reset': gitlab_install_postgres_reset_data | default(false),
           'deployment': gitlab_install_pg_lookup.results[0].json if (gitlab_install_pg_lookup.results[0].status | int) == 200 else {},
-          'statefulset': (gitlab_install_pg_lookup.results[1].status | int) == 200,
+          'user': gitlab_install_admin_user | default('gitlab', true),
+          'statefulset': gitlab_install_pg_lookup.results[1].json if (gitlab_install_pg_lookup.results[1].status | int) == 200 else {},
           'pvc': (gitlab_install_pg_lookup.results[2].status | int) == 200
         }
         | infra.automation_development_office.gitlab_postgres_plan
@@ -56,6 +56,6 @@
     gitlab_install_postgres_port: "{{ gitlab_install_pg_plan.port | int }}"
   changed_when: false
 
-- name: Validate the external PostgreSQL version
+- name: Validate the PostgreSQL server version
   ansible.builtin.import_tasks: check-gitlab-external-postgres.yml
-  when: gitlab_install_pg_plan.mode == 'external'
+  when: gitlab_install_pg_plan.check | length > 0

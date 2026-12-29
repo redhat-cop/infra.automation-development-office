@@ -84,6 +84,7 @@
           'chart_version': gitlab_install_chart_version,
           'namespace': name_space,
           'storage_class': gitlab_install_storage_class | default(''),
+          'keep_gitaly_template': gitlab_install_gitaly_plan.keep_template | default(false),
           'storage_size': gitlab_install_storage_size | default('50Gi'),
           'tls_mode': gitlab_install_tls_mode | default('edge'),
           'tls_secret_name': gitlab_install_tls_secret_effective | default(''),
@@ -105,6 +106,7 @@
           'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
           'chart9_external': (gitlab_install_chart9.mode | default('')) == 'external',
           'buckets': gitlab_install_object_storage_resolution.buckets | default({}),
+          's3_ca': (gitlab_install_object_storage_resolution.ca_cert | default('') | length) > 0,
           'object_storage_refs': gitlab_install_object_storage_resolution.refs | default({})
         }
         | infra.automation_development_office.gitlab_build_cr

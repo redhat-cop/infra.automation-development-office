@@ -80,6 +80,10 @@ def _request(method, endpoint, bucket, access, secret, region, verify, path_styl
     }
     url = f"{scheme}://{host}{path}"
     ctx = ssl.create_default_context() if verify else ssl._create_unverified_context()
+    ca_cert = os.environ.get("S3_CA_CERT", "").strip()
+    if verify and ca_cert:
+        # Added to the system trust store, as GitLab does with custom CAs.
+        ctx.load_verify_locations(cadata=ca_cert)
     req = urllib.request.Request(url, method=method, headers=headers, data=payload or None)
     try:
         with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:

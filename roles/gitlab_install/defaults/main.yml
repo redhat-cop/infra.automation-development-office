@@ -46,8 +46,6 @@ gitlab_install_postgres_host: ""
 gitlab_install_postgres_port: 5432
 gitlab_install_postgres_ready_retries: 36
 gitlab_install_postgres_ready_delay: 10
-# When true, delete the gitlab-postgresql Deployment+PVC before recreate (wipes DB).
-gitlab_install_postgres_reset_data: false
 gitlab_install_redis_provision: true
 gitlab_install_redis_host: ""
 gitlab_install_redis_port: 6379
@@ -63,7 +61,11 @@ gitlab_install_object_storage_endpoint: ""
 gitlab_install_object_storage_access_key: ""
 gitlab_install_object_storage_secret_key: ""
 gitlab_install_object_storage_region: us-east-1
+# false skips S3 certificate verification for the bucket check, registry, and backups.
+# GitLab object storage itself always verifies. Independent of OpenShift and Route TLS.
 gitlab_install_object_storage_tls_verify: true
+# Optional PEM CA certificate trusted for the S3 connection.
+gitlab_install_object_storage_ca_cert: ""
 gitlab_install_object_storage_path_style: true
 # Optional bucket name overrides: artifacts, lfs, uploads, packages, registry, backups, tmp.
 gitlab_install_object_storage_buckets: {}
