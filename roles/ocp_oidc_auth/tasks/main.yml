@@ -57,7 +57,7 @@
   ansible.builtin.set_fact:
     # When OpenShift OAuth owns the connection (focused / external Keycloak),
     # explicit ocp_oidc_auth_rhbk_* values win over inherited rhbk_* and over
-    # the framework default realm rhlab. When RHBK is in the run, generation
+    # an empty framework realm. When RHBK is in the run, generation
     # does not set ocp_oidc_auth_owns_connection, so RHBK's rhbk_* values win
     # and leftover OAuth overrides from an earlier generate are ignored.
     ocp_oidc_auth_rhbk_hostname: >-

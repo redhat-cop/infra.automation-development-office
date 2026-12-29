@@ -19,8 +19,10 @@
         that:
           - (keycloak_login_events_keycloak_url | default('') | length) > 0
           - (keycloak_login_events_admin_password | default('') | length) > 0
+          - (keycloak_login_events_realms | default('') | length) > 0
         fail_msg: >-
-          Set keycloak_login_events_keycloak_url (or rhbk_url) and
+          Set keycloak_login_events_keycloak_url (or rhbk_url),
+          keycloak_login_events_realms (or rhbk_realm), and
           rhbk_admin_password / ocp_rhbk_admin_password.
 
     - name: Obtain Keycloak admin token

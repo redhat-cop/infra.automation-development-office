@@ -26,6 +26,6 @@ def test_recover_force_deletes_terminating_pods_on_notready_nodes() -> None:
     assert ").deployment | default({})" not in text
 
 
-def test_recover_stuck_pods_defaults_on() -> None:
+def test_recover_stuck_pods_defaults_off() -> None:
     text = DEFAULTS.read_text(encoding="utf-8")
-    assert "gitlab_install_recover_stuck_pods: true" in text
+    assert "gitlab_install_recover_stuck_pods: false" in text

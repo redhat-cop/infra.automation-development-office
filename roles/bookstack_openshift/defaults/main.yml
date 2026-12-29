@@ -70,7 +70,7 @@ bookstack_wait_delay: 10
 bookstack_admin_email: admin@admin.com
 bookstack_admin_password: ""
 
-# OIDC / RHBK (Keycloak). Prefer issuer discovery against RHLAB realm.
+# OIDC / RHBK (Keycloak). Prefer issuer discovery against the configured realm.
 bookstack_oidc_enabled: false
 bookstack_oidc_name: Keycloak
 bookstack_oidc_display_name: Lab SSO

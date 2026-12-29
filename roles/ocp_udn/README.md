@@ -100,7 +100,7 @@ Namespace-scoped secondary network:
             namespaces:
               - my-namespace
             subnets:
-              - cidr: "10.200.0.0/16"
+              - cidr: "192.0.2.0/24"
 ```
 
 Cluster-scoped primary network for VM workloads, selected by namespace label:
@@ -116,7 +116,7 @@ ocp_udn_networks:
       matchLabels:
         tenant: finance
     subnets:
-      - cidr: "10.100.10.0/24"
+      - cidr: "198.51.100.0/24"
     ipam:
       lifecycle: Persistent
 ```

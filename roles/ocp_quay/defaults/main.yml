@@ -53,7 +53,7 @@ quay_oidc_enabled: true
 quay_oidc_client_id: quay
 quay_oidc_service_id: keycloak
 quay_oidc_service_name: Keycloak
-quay_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm | default('rhlab')) }}"
+quay_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm, true) | default('', true) }}"
 quay_oidc_issuer_url: ""
 quay_oidc_client_secret: ""
 quay_oidc_configure_after_install: true

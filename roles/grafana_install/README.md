@@ -35,7 +35,7 @@ values even when RHBK is not selected for the run. Leftover
 `ocp_rhbk_hostname` / `ocp_rhbk_realm` from an earlier generate do not win.
 The play prints the effective hostname, realm, and client ID before it
 contacts Keycloak. Missing hostname, realm, or client ID stop the play at
-that point. Overlay does not invent `Dev` or `rhlab` when the realm is
+that point. Overlay does not invent a realm name when the realm is
 blank. Manual Grafana OIDC uses the pasted issuer and client secret. TLS
 verification uses `oidc.verify_ssl` / `oidc.skip_tls_verify`. The OIDC job
 can configure an existing Grafana without reinstalling it. After a CR patch
@@ -162,11 +162,11 @@ export K8S_AUTH_VERIFY_SSL="no"
     grafana_install_admin_user: admin
     grafana_install_admin_password: supersecret
     storage_size: 5Gi
-    storage_class: synology-iscsi-storage
+    storage_class: example-storage
     # Optional PostgreSQL (default is sqlite):
     # grafana_database_type: postgres
     # grafana_database_provision: true
-    # grafana_postgres_storage_class: synology-iscsi-storage
+    # grafana_postgres_storage_class: example-storage
     state: present
   roles:
     - role: infra.automation_development_office.grafana_install

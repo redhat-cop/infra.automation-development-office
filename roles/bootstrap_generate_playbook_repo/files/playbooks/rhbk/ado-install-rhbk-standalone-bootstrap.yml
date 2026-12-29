@@ -1,7 +1,7 @@
 ---
 # Seed playbook: install Red Hat Build of Keycloak (RHBK) on a RHEL VM.
 # Contoller path: playbooks/rhbk/ado-install-rhbk-standalone-bootstrap.yml
-# Prefer inventory host = keycloak-ado (192.168.0.64) with machine credential.
+# Prefer a dedicated inventory host with a machine credential.
 - name: ADO | Install RHBK (Keycloak) standalone on RHEL
   hosts: all
   become: true

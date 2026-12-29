@@ -311,7 +311,7 @@ def test_minio_external_keycloak_writes_discovery_url(tmp_path):
                     "oidc_client_id": "minio",
                     "oidc_config_url": "",
                     "oidc_issuer": "",
-                    "keycloak_hostname": "keycloak.apps.ocp-dev.dev.rhlab",
+                    "keycloak_hostname": "keycloak.apps.cluster.example.test",
                     "keycloak_realm": "Dev",
                     "keycloak_admin_user": "admin",
                     "keycloak_admin_password": "kc-pass-for-test",
@@ -324,11 +324,11 @@ def test_minio_external_keycloak_writes_discovery_url(tmp_path):
     assert result.returncode == 0, result.stderr
     data = load(env_dir, "vars_minio.yml")
     assert data["minio_oidc_config_url"] == (
-        "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+        "https://keycloak.apps.cluster.example.test/realms/Dev"
         "/.well-known/openid-configuration"
     )
     assert data["minio_oidc_issuer"] == (
-        "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+        "https://keycloak.apps.cluster.example.test/realms/Dev"
     )
 
 

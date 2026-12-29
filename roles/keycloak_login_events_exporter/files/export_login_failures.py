@@ -8,7 +8,7 @@ Env:
   KEYCLOAK_URL          e.g. https://keycloak.apps.example.com
   KEYCLOAK_ADMIN_USER   admin
   KEYCLOAK_ADMIN_PASSWORD
-  KEYCLOAK_REALMS       comma list (default: rhlab)
+  KEYCLOAK_REALMS       comma list (required)
   KEYCLOAK_TOKEN_REALM  realm for admin-cli token (default: master)
   POLL_SECONDS          default 60
   EVENTS_MAX            default 500
@@ -37,7 +37,7 @@ BASE = env("KEYCLOAK_URL").rstrip("/")
 ADMIN_USER = env("KEYCLOAK_ADMIN_USER", "admin")
 ADMIN_PASSWORD = env("KEYCLOAK_ADMIN_PASSWORD")
 TOKEN_REALM = env("KEYCLOAK_TOKEN_REALM", "master")
-REALMS = [r.strip() for r in env("KEYCLOAK_REALMS", "rhlab").split(",") if r.strip()]
+REALMS = [r.strip() for r in env("KEYCLOAK_REALMS").split(",") if r.strip()]
 POLL_SECONDS = max(15, int(env("POLL_SECONDS", "60") or "60"))
 EVENTS_MAX = max(50, int(env("EVENTS_MAX", "500") or "500"))
 LISTEN_PORT = int(env("LISTEN_PORT", "8080") or "8080")

@@ -1,0 +1,15 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Install GitLab as a reusable OpenShift component. New chart
+    10 installs require an explicit dedicated or existing S3 object storage
+    choice, provision managed PostgreSQL and Redis by default, create required
+    buckets for ADO-managed storage, default TLS to the OpenShift ingress
+    certificate, and write a CRD-valid custom resource with chart values.
+    Existing chart versions, PVCs, Secrets, and endpoints are preserved.
+bugfixes:
+  - >-
+    gitlab_install - Stop writing obsolete GitLab CR fields on current CRDs,
+    stop storing persistent GitLab data on emptyDir, stop reusing the GitLab
+    root password for dependency credentials, and stop force-deleting stuck
+    pods unless recovery is explicitly authorized.

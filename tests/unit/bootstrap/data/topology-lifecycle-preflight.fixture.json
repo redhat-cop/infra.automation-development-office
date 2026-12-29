@@ -73,7 +73,7 @@
     "organization": "ado-lab",
     "inventory": "ado-inventory",
     "project": "ado-project",
-    "git_url": "https://git.apps.lab-a.corp.invalid-zone.io/redhat-lab/bootstrap-sample.git",
+    "git_url": "https://git.apps.lab-a.corp.invalid-zone.io/example-org/bootstrap.git",
     "git_branch": "main",
     "execution_environment": "ee-supported-rhel9",
     "vault_credential_name": "ado-vault",

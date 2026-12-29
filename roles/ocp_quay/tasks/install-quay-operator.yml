@@ -109,10 +109,19 @@
           'https://'
           ~ (rhbk_hostname | default(keycloak_hostname | default('keycloak.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))))
           ~ '/realms/'
-          ~ (quay_keycloak_realm | default(rhbk_realm | default(ocp_rhbk_realm | default('rhlab'))))
+          ~ (quay_keycloak_realm | default(rhbk_realm, true) | default(ocp_rhbk_realm, true) | default('', true))
           ~ '/'
         )
       }}
+  when: quay_oidc_enabled | default(false) | bool
+
+- name: Require a Keycloak realm in the Quay OIDC issuer URL
+  ansible.builtin.assert:
+    that:
+      - "'/realms//' not in ocp_quay_oidc_issuer_url"
+    fail_msg: >-
+      Quay OIDC needs a Keycloak realm. Set quay_keycloak_realm, rhbk_realm,
+      or a full issuer URL, or set quay_oidc_enabled=false to skip OIDC.
   when: quay_oidc_enabled | default(false) | bool
 
 - name: Fetch Quay OIDC client secret from Keycloak when vault empty

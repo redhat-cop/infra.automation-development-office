@@ -443,4 +443,3 @@ def test_wait_loop_times_out_while_still_progressing() -> None:
     assert "Timed out waiting for central-db to become Ready" in result["output"]
     assert "Central Progressing: True" in result["output"]
     assert "will not deploy" not in result["output"]
-

@@ -12,7 +12,7 @@ Automation Development Office
 - Ansible 2.17.0+
 - Collection: `kubernetes.core`
 - OpenShift cluster credentials via `K8S_AUTH_*` / kubeconfig
-- For OIDC: RHBK/Keycloak reachable from the cluster (lab: realm `Dev` or `rhlab`)
+- For OIDC: RHBK/Keycloak reachable from the cluster, with the realm name set
 
 ```yaml
 collections:
@@ -38,7 +38,7 @@ See `defaults/main.yml`. Common overrides:
 | `minio_oidc_enabled` | Enable console OpenID (also `oidc.enabled` from registry) |
 | `minio_oidc_client_id` | Keycloak client id |
 | `minio_oidc_client_secret` | Leave empty to fetch after client create |
-| `minio_keycloak_realm` | Realm name (lab often `rhlab` / `Dev`) |
+| `minio_keycloak_realm` | Keycloak realm name. Required for OIDC. |
 | `minio_keycloak_hostname` | Existing Keycloak host when RHBK is not in the run (Preflight `component_config.minio.keycloak_hostname`) |
 | `minio_keycloak_admin_user` / `minio_keycloak_admin_password` | Admin API credentials for client create/secret fetch without selecting RHBK |
 | `minio_oidc_policy_value` | Token claim value for MinIO policy (default `consoleAdmin`) |
@@ -92,13 +92,13 @@ clearly if nothing usable is configured (avoids MinIO `unexpected scheme found`)
     - role: infra.automation_development_office.ocp_minio
       vars:
         name_space: minio
-        apps_domain: ocp-dev.dev.rhlab
-        minio_console_hostname: minio-console-minio.apps.ocp-dev.dev.rhlab
-        minio_api_hostname: minio-api-minio.apps.ocp-dev.dev.rhlab
+        apps_domain: apps.example.com
+        minio_console_hostname: minio-console-minio.apps.example.com
+        minio_api_hostname: minio-api-minio.apps.example.com
         minio_oidc_enabled: true
         minio_oidc_client_id: minio
         minio_keycloak_realm: Dev
-        keycloak_hostname: keycloak.apps.ocp-dev.dev.rhlab
+        keycloak_hostname: keycloak.apps.example.com
 ```
 
 Contoller / bootstrap:

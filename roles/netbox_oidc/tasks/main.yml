@@ -28,10 +28,12 @@
         netbox_oidc_issuer | default('', true)
         | default(oidc_issuer | default('', true), true)
         | default(
+            (
             'https://'
             ~ (ocp_rhbk_hostname | default(rhbk_hostname | default('keycloak.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))))
             ~ '/realms/'
-            ~ (ocp_rhbk_realm | default(rhbk_realm | default('rhlab'))),
+            ~ (ocp_rhbk_realm | default(rhbk_realm, true) | default('', true))
+            ) if ((ocp_rhbk_realm | default(rhbk_realm, true) | default('', true)) | length) > 0 else '',
             true
           )
       }}
@@ -67,9 +69,9 @@
       - netbox_oidc_issuer_resolved | default('', true) | length > 0
       - netbox_oidc_client_id | default('') | length > 0
     fail_msg: >-
-      netbox_oidc requires issuer, client_id, and client_secret
-      (create confidential client {{ netbox_oidc_client_id | default('netbox') }}
-      in Keycloak realm {{ ocp_rhbk_realm | default(rhbk_realm | default('')) }} first).
+      netbox_oidc requires issuer, client_id, and client_secret.
+      Set netbox_oidc_issuer or rhbk_realm, and create confidential client
+      {{ netbox_oidc_client_id | default('netbox') }} in that Keycloak realm first.
   when: netbox_oidc_state | default('present') == 'present'
 
 - name: Create NetBox OIDC Secret (reference / audit)

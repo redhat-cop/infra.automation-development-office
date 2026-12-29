@@ -23,12 +23,12 @@ DOCUMENTATION = r"""
 """
 
 EXAMPLES = r"""
-  supported: "{{ webhook_message | infra.automation_development_office.gitlab_chart_supported_versions }}"
-  resolved: >-
-    {{
-      requested
-      | infra.automation_development_office.gitlab_chart_resolve(installed, supported)
-    }}
+supported: "{{ webhook_message | infra.automation_development_office.gitlab_chart_supported_versions }}"
+resolved: >-
+  {{
+    requested
+    | infra.automation_development_office.gitlab_chart_resolve(installed, supported)
+  }}
 """
 
 RETURN = r"""

@@ -45,7 +45,7 @@ Contoller / bootstrap:
   roles:
     - role: infra.automation_development_office.install_grafana
       vars:
-        install_grafana_hostname: grafana-ado.server.lab
+        install_grafana_hostname: grafana-ado.example.com
         install_grafana_http_port: 3000
         install_grafana_admin_user: admin
         install_grafana_admin_password: "{{ vault_grafana_admin_password }}"

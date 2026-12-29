@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ---
-# Map AD identities into IdM POSIX groups + sudo (AvMC §2.8)
+# Map AD identities into IdM POSIX groups + sudo
 # Uses redhat.rhel_idm modules (freeipa.ansible_freeipa API) instead of ipa CLI.
 
 - name: Create POSIX group for AD users

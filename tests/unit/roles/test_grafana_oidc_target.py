@@ -21,7 +21,6 @@ def test_role_prefers_rhbk_hostname_over_leftover_ocp_rhbk() -> None:
     assert text.index("rhbk_hostname | default(rhbk_host") < text.index(
         "ocp_rhbk_hostname"
     )
-    assert "default('rhlab'" not in text
     assert "default('keycloak.'" not in text
 
 
@@ -95,10 +94,9 @@ def test_grafana_oidc_ca_is_mounted_via_json_patch_not_container_replace() -> No
     assert "Fail when private CA is set but the Grafana CR is missing" in mount
 
 
-def test_playbook_prefers_rhbk_hostname_and_does_not_invent_rhlab() -> None:
+def test_playbook_prefers_rhbk_hostname_and_does_not_invent_realm() -> None:
     text = PLAYBOOK.read_text(encoding="utf-8")
     assert "Prefer the RHBK Keycloak connection for Grafana OIDC" in text
-    assert "default('rhlab'" not in text
     assert "default('keycloak.'" not in text
     assert text.index("rhbk_hostname | default(rhbk_host") < text.index(
         "ocp_rhbk_hostname | default('', true)"

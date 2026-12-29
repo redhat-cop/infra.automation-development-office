@@ -36,8 +36,8 @@
           smtp_sasl_security_options = noanonymous
           smtp_use_tls = yes
           smtp_tls_CAfile = /etc/ssl/certs/ca-bundle.crt
-          myhostname = relay-pod.gmail.com
-          myorigin = gmail.com
+          myhostname = {{ install_postfix_myhostname }}
+          myorigin = {{ install_postfix_myorigin }}
           inet_interfaces = all
           inet_protocols = ipv4
           mydestination =

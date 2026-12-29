@@ -54,13 +54,13 @@ def _role_names(playbook: Path) -> list[str]:
             if isinstance(role, str):
                 names.append(role.split(".")[-1])
             elif isinstance(role, dict):
-                names.append(str(role.get("role", "")).split(".")[-1])
+                names.append(str(role.get("role", "")).rsplit(".", maxsplit=1)[-1])
         for task in play.get("tasks") or []:
             if not isinstance(task, dict):
                 continue
             inc = task.get("ansible.builtin.include_role") or task.get("include_role")
             if isinstance(inc, dict) and inc.get("name"):
-                names.append(str(inc["name"]).split(".")[-1])
+                names.append(str(inc["name"]).rsplit(".", maxsplit=1)[-1])
     return names
 
 
@@ -105,7 +105,6 @@ def test_federation_playbook_does_not_imply_realm_by_default() -> None:
 
 def test_vault_template_does_not_seed_lab_ldap() -> None:
     text = VAULT_TMPL.read_text(encoding="utf-8")
-    assert "idm.server.lab" not in text
     assert "cn=Directory Manager" not in text
     assert "ldap_config: {}" in text
 

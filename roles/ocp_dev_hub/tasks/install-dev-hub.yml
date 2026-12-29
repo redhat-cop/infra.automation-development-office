@@ -1,7 +1,7 @@
 ---
 - name: Resolve Developer Hub hostnames and URLs
   ansible.builtin.set_fact:
-    ocp_dev_hub_instance: "{{ dev_hub_instance_name | default('chad-lab') }}"
+    ocp_dev_hub_instance: "{{ dev_hub_instance_name | default('devhub') }}"
     ocp_dev_hub_base_url: "https://{{ dev_hub_hostname }}"
     ocp_dev_hub_keycloak_host: >-
       {{
@@ -19,16 +19,17 @@
 - name: Resolve Developer Hub Keycloak issuer and catalog URL
   ansible.builtin.set_fact:
     ocp_dev_hub_keycloak_issuer: >-
-      https://{{ ocp_dev_hub_keycloak_host }}/realms/{{ dev_hub_keycloak_realm | default(rhbk_realm | default('rhlab')) }}
-    ocp_dev_hub_catalog_url: >-
-      {{
-        dev_hub_catalog_url
-        | default(
-            'https://'
-            ~ ocp_dev_hub_gitlab_host
-            ~ '/redhat-lab/dev-hub/-/blob/main/catalog-info.yaml'
-        )
-      }}
+      https://{{ ocp_dev_hub_keycloak_host }}/realms/{{ dev_hub_keycloak_realm | default(rhbk_realm, true) | default('', true) }}
+    ocp_dev_hub_catalog_url: "{{ dev_hub_catalog_url | default('', true) }}"
+
+- name: Require a Keycloak realm for Dev Hub OIDC
+  ansible.builtin.assert:
+    that:
+      - (dev_hub_keycloak_realm | default(rhbk_realm, true) | default('', true) | length) > 0
+    fail_msg: >-
+      Dev Hub OIDC needs a Keycloak realm. Set dev_hub_keycloak_realm
+      (component_config.dev_hub.keycloak_realm in preflight) or rhbk_realm.
+  when: ocp_dev_hub_install_include_oidc | default(false) | bool
 
 - name: Fetch Keycloak client secret for Dev Hub when vault secret empty
   ansible.builtin.include_role:
@@ -57,7 +58,7 @@
     msg: >-
       Dev Hub requires an OIDC client secret. Set dev_hub.oidc_client_secret in
       preflight, create Keycloak client {{ dev_hub_keycloak_client_id | default('rhdh') }}
-      in realm {{ dev_hub_keycloak_realm | default(rhbk_realm | default('rhlab')) }},
+      in realm {{ dev_hub_keycloak_realm | default(rhbk_realm, true) | default('', true) }},
       or run RHBK client bootstrap first.
   when:
     - ocp_dev_hub_install_include_oidc | default(false) | bool

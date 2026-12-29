@@ -1,4 +1,5 @@
 ---
+# yamllint disable rule:line-length
 - name: ADO | Install GitLab
   hosts: localhost
   gather_facts: false
@@ -45,7 +46,7 @@
         gitlab_install_chart_version: >-
           {{ gitlab_install_chart_version | default(chart_version) | default('auto') }}
         gitlab_install_storage_size: >-
-          {{ gitlab_install_storage_size | default(storage_size) | default('20Gi') }}
+          {{ gitlab_install_storage_size | default(storage_size) | default('50Gi') }}
         gitlab_install_storage_class: >-
           {{
             gitlab_install_storage_class
@@ -67,10 +68,20 @@
           {{
             gitlab_install_admin_password
             | default(admin_password, true)
-            | default(gitlab_install_root_password, true)
-            | default(gitlab_root_password, true)
             | default('')
           }}
+        gitlab_install_tls_mode: >-
+          {{ gitlab_install_tls_mode | default(tls_mode) | default('edge') }}
+        gitlab_install_object_storage_mode: >-
+          {{
+            gitlab_install_object_storage_mode
+            | default(object_storage_mode)
+            | default('')
+          }}
+        gitlab_install_redis_provision: >-
+          {{ gitlab_install_redis_provision | default(true) }}
+        gitlab_install_recover_stuck_pods: >-
+          {{ gitlab_install_recover_stuck_pods | default(false) }}
   roles:
     - role: infra.automation_development_office.ocp_namespace
     - role: infra.automation_development_office.ocp_operatorgroups

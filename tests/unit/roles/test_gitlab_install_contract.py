@@ -1,0 +1,78 @@
+"""gitlab_install source implements the customer-independent install contract."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+INSTALL = ROOT / "roles/gitlab_install/tasks/install-gitlab-operator.yml"
+CONTRACT = ROOT / "roles/gitlab_install/tasks/resolve-gitlab-install-contract.yml"
+DEPS = ROOT / "roles/gitlab_install/tasks/install-gitlab-external-deps.yml"
+OBJECT = ROOT / "roles/gitlab_install/tasks/provision-gitlab-object-storage.yml"
+REDIS = ROOT / "roles/gitlab_install/tasks/provision-gitlab-redis.yml"
+DEFAULTS = ROOT / "roles/gitlab_install/defaults/main.yml"
+MAIN = ROOT / "roles/gitlab_install/tasks/main.yml"
+POSTGRES = ROOT / "roles/gitlab_install/tasks/provision-gitlab-postgres.yml"
+PLAYBOOK = ROOT / "roles/bootstrap_generate_playbook_repo/files/playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml"
+
+
+def test_chart_discovery_still_runs_before_dependencies():
+    text = INSTALL.read_text(encoding="utf-8")
+    assert text.index("resolve-gitlab-chart-version.yml") < text.index("install-gitlab-external-deps.yml")
+    assert "gitlab_build_cr" in text
+    assert "gitlab_validate_chart_values" in text
+    assert "spec.chart['values']" in text
+    assert "dryRun=All" in text
+
+
+def test_dedicated_object_storage_uses_pvc_and_secret_refs():
+    text = OBJECT.read_text(encoding="utf-8")
+    assert "emptyDir" in text  # existing emptyDir deployments fail instead of being reused
+    assert "persistentVolumeClaim" in text
+    assert "secretRef" in text
+    assert "MINIO_ROOT_PASSWORD" in text
+    assert "gitlab_install_root_password" not in text
+
+
+def test_redis_uses_pvc_and_secret():
+    text = REDIS.read_text(encoding="utf-8")
+    assert "persistentVolumeClaim" in text
+    assert "gitlab-redis-secret" in text
+    assert "emptyDir" in text  # existing emptyDir Redis fails instead of being reused
+
+
+def test_recover_stuck_pods_defaults_off():
+    assert "gitlab_install_recover_stuck_pods: false" in DEFAULTS.read_text(encoding="utf-8")
+    assert "default(false)" in MAIN.read_text(encoding="utf-8")
+
+
+def test_postgres_does_not_reuse_root_password():
+    text = POSTGRES.read_text(encoding="utf-8")
+    assert "gitlab_install_admin_password" not in text
+    playbook = PLAYBOOK.read_text(encoding="utf-8")
+    assert "gitlab_install_root_password, true" not in playbook
+
+
+def test_chart10_dependencies_include_redis_and_object_storage():
+    text = DEPS.read_text(encoding="utf-8")
+    assert "provision-gitlab-redis.yml" in text
+    assert "provision-gitlab-object-storage.yml" in text
+
+
+def test_contract_lists_storage_classes_with_the_openshift_api():
+    text = CONTRACT.read_text(encoding="utf-8")
+    assert "/apis/storage.k8s.io/v1/storageclasses" in text
+    assert "/deployments/gitlab-object-storage" in text
+    assert "gitlab_chart_major" in text
+
+
+def test_aap_and_standalone_share_gitlab_install_playbook():
+    playbook = PLAYBOOK.read_text(encoding="utf-8")
+    jt = (
+        ROOT
+        / "roles/bootstrap_controller/files/job_templates/ado-gitlab-deploy-and-configure-bootstrap.jt.yml"
+    ).read_text(encoding="utf-8")
+    assert "infra.automation_development_office.gitlab_install" in playbook
+    assert "playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml" in jt
+    assert "gitlab_install_object_storage_mode" in playbook
+    assert "gitlab_install_recover_stuck_pods" in playbook

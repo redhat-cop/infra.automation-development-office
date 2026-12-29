@@ -8,11 +8,22 @@
         bookstack_oidc_issuer | default('', true)
         | default(oidc_issuer | default('', true), true)
         | default(
+            (
             'https://'
             ~ (ocp_rhbk_hostname | default(rhbk_hostname | default('keycloak.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))))
             ~ '/realms/'
-            ~ (ocp_rhbk_realm | default(rhbk_realm | default('rhlab'))),
+            ~ (ocp_rhbk_realm | default(rhbk_realm, true) | default('', true))
+            ) if ((ocp_rhbk_realm | default(rhbk_realm, true) | default('', true)) | length) > 0 else '',
             true
           )
       }}
+  when: bookstack_oidc_enabled | default(false) | bool
+
+- name: Require a BookStack OIDC issuer
+  ansible.builtin.assert:
+    that:
+      - (bookstack_openshift_oidc_issuer_resolved | default('') | length) > 0
+    fail_msg: >-
+      BookStack OIDC needs an issuer. Set bookstack_oidc_issuer or rhbk_realm,
+      or set bookstack_oidc_enabled=false to skip OIDC.
   when: bookstack_oidc_enabled | default(false) | bool

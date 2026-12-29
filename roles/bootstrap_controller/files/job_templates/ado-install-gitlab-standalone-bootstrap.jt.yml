@@ -43,7 +43,7 @@ controller_templates:
           choices: '{{ bootstrap_controller_environment_choices }}'
           default: '{{ bootstrap_controller_default_environment }}'
         - question_name: ADO | GitLab hostname
-          question_description: Hostname for external_url (e.g. gitlab-ado.server.lab)
+          question_description: Hostname for external_url (e.g. gitlab-ado.example.com)
           required: true
           type: text
           variable: gitlab_hostname

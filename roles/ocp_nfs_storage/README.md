@@ -26,7 +26,7 @@ Automation Development Office
 |----------|-------------|
 | `ocp_nfs_storage_server` | NFS server hostname or IP (required). |
 | `ocp_nfs_storage_share` | NFS export path (required). Example: `/volume1/openshift`. |
-| `ocp_nfs_storage_class_name` | StorageClass name. Default: `synology-nfs-csi`. |
+| `ocp_nfs_storage_class_name` | StorageClass name. Default: `nfs-storage`. |
 | `ocp_nfs_storage_driver_version` | Helm chart version (no leading ``v``). Default: `4.11.0`. Must match a bundled ``files/charts/csi-driver-nfs-<version>.tgz`` when using the default local chart. |
 | `ocp_nfs_storage_use_bundled_chart` | Use the chart shipped in the role (default ``true``). Set ``false`` to ``helm repo add`` the upstream GitHub charts URL. |
 | `ocp_nfs_storage_chart_path` | Optional absolute path to a chart ``.tgz`` or directory. Overrides the bundled archive when set. |
@@ -37,8 +37,8 @@ Automation Development Office
 | `ocp_nfs_storage_allow_volume_expansion` | AllowVolumeExpansion. Default: `true`. |
 | `ocp_nfs_storage_create_test_namespace` | Create a sample namespace. Default: `true`. |
 | `ocp_nfs_storage_create_test_pvc` | Create a sample PVC. Default: `false`. |
-| `ocp_nfs_storage_test_namespace` | Namespace for the optional validation PVC. Default: `ado-nfs-csi-test` (not lab `synology-nfs-pv`). |
-| `ocp_nfs_storage_test_pvc_name` | Dedicated validation PVC name. Default: `ado-nfs-csi-test-pvc`. Never reuses lab claims such as `synology-nfs-pvc`. If a same-named PVC already exists with a different StorageClass, the role fails clearly and does not patch or delete it. |
+| `ocp_nfs_storage_test_namespace` | Namespace for the optional validation PVC. Default: `ado-nfs-csi-test`. |
+| `ocp_nfs_storage_test_pvc_name` | Dedicated validation PVC name. Default: `ado-nfs-csi-test-pvc`. Never reuses existing application claims. If a same-named PVC already exists with a different StorageClass, the role fails clearly and does not patch or delete it. |
 | `ocp_nfs_storage_connection` | Optional ``host`` / ``api_key`` / ``kubeconfig`` / ``validate_certs``. When ``host`` + ``api_key`` are set without ``kubeconfig``, the role writes a temporary kubeconfig so the Helm CLI does not inherit a broken ambient ``KUBECONFIG`` (common in Preflight pods). |
 | `ocp_nfs_storage_result` | Fact set at end of the role: independent ``driver_install``, ``storage_class``, ``test_namespace``, ``test_pvc``, and ``overall`` statuses (``ok`` / ``failed`` / ``skipped``). Bootstrap fails when ``overall`` is not ``ok``. |
 
@@ -54,9 +54,9 @@ Aliases accepted by env generation: ``nfs_server``, ``nfs_share``,
   roles:
     - role: infra.automation_development_office.ocp_nfs_storage
       vars:
-        ocp_nfs_storage_server: 192.168.0.6
+        ocp_nfs_storage_server: 192.0.2.6
         ocp_nfs_storage_share: /volume1/openshift
-        ocp_nfs_storage_class_name: synology-nfs-csi
+        ocp_nfs_storage_class_name: nfs-storage
         ocp_nfs_storage_connection:
           kubeconfig: "{{ kubeconfig_path }}"
           validate_certs: false
@@ -71,9 +71,9 @@ in preflight JSON (or ``component_config.openshift``):
 {
   "component_options": { "openshift": ["nfs_csi"] },
   "openshift": {
-    "nfs_server": "192.168.0.6",
+    "nfs_server": "192.0.2.6",
     "nfs_share": "/volume1/openshift",
-    "nfs_storage_class_name": "synology-nfs-csi"
+    "nfs_storage_class_name": "nfs-storage"
   }
 }
 ```

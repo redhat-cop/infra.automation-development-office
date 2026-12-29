@@ -35,3 +35,27 @@ controller_templates:
           variable: env
           choices: '{{ bootstrap_controller_environment_choices }}'
           default: '{{ bootstrap_controller_default_environment }}'
+        - question_name: ADO | LDAP server URI
+          question_description: LDAP or LDAPS URI (e.g. ldaps://idm.example.com)
+          required: true
+          type: text
+          variable: ldap_server_uri
+          default: ""
+        - question_name: ADO | LDAP entry DN
+          question_description: DN of the entry to modify (e.g. uid=user,cn=users,cn=accounts,dc=example,dc=com)
+          required: true
+          type: text
+          variable: ldap_entry_dn
+          default: ""
+        - question_name: ADO | LDAP attribute name
+          question_description: Attribute to set on the entry
+          required: true
+          type: text
+          variable: ldap_attribute_name
+          default: altSecurityIdentities
+        - question_name: ADO | LDAP attribute values
+          question_description: Values for the attribute, one per line
+          required: true
+          type: textarea
+          variable: ldap_attribute_values
+          default: ""

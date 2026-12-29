@@ -8,8 +8,8 @@
 #   route_alt_candidates: same as above
 #
 # Required:
-#   app_domain: primary apps domain (e.g. apps.ocp.prod.rhlab)
-#   app_domain_alt: alt apps domain (e.g. apps.ocp.server.lab)
+#   app_domain: primary apps domain (e.g. apps.example.com)
+#   app_domain_alt: alt apps domain (e.g. apps.alt.example.com)
 #
 # Optional knobs:
 #   alt_routes_suffix: "-alt"

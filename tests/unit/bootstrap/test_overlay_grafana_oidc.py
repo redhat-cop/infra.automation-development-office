@@ -151,7 +151,6 @@ def test_grafana_oidc_blank_saved_realm_fails_and_does_not_invent(tmp_path):
     result, env_dir = run(tmp_path, preflight, ["grafana"])
     assert result.returncode != 0
     assert "Grafana OIDC: enter the Keycloak realm" in result.stderr
-    assert "rhlab" not in result.stderr.lower()
     assert not (env_dir / "vars_grafana.yml").exists()
 
 
@@ -173,12 +172,12 @@ def test_grafana_oidc_legacy_aliases_and_partial_saved_config(tmp_path):
 
 def test_grafana_oidc_live_leftover_issuer_does_not_invent_realm(tmp_path):
     preflight = grafana_only_preflight(mode="", rhbk=False, skip_tls=True)
-    preflight["openshift"]["apps_domain"] = "apps.ocp-dev.dev.rhlab"
+    preflight["openshift"]["apps_domain"] = "apps.cluster.example.test"
     preflight["component_config"]["grafana"]["oidc"] = {
         "enabled": True,
         "client_id": "grafana",
         "client_secret": GRAFANA_SECRET,
-        "issuer": "https://keycloak.apps.ocp-dev.dev.rhlab/",
+        "issuer": "https://keycloak.apps.cluster.example.test/",
         "issuer_manual": True,
         "fetch_secret_from_rhbk": True,
     }
@@ -191,14 +190,14 @@ def test_grafana_oidc_live_leftover_issuer_does_not_invent_realm(tmp_path):
 
 def test_grafana_oidc_live_leftover_issuer_uses_saved_rhbk_realm_when_present(tmp_path):
     preflight = grafana_only_preflight(mode="", rhbk=True, skip_tls=True, aap_enabled=False)
-    preflight["openshift"]["apps_domain"] = "apps.ocp-dev.dev.rhlab"
-    preflight["component_config"]["rhbk"]["hostname"] = "keycloak.apps.ocp-dev.dev.rhlab"
+    preflight["openshift"]["apps_domain"] = "apps.cluster.example.test"
+    preflight["component_config"]["rhbk"]["hostname"] = "keycloak.apps.cluster.example.test"
     preflight["component_config"]["rhbk"]["realm"] = "rhdev"
     preflight["component_config"]["grafana"]["oidc"] = {
         "enabled": True,
         "client_id": "grafana",
         "client_secret": GRAFANA_SECRET,
-        "issuer": "https://keycloak.apps.ocp-dev.dev.rhlab/",
+        "issuer": "https://keycloak.apps.cluster.example.test/",
         "issuer_manual": True,
         "fetch_secret_from_rhbk": True,
     }
@@ -206,7 +205,7 @@ def test_grafana_oidc_live_leftover_issuer_uses_saved_rhbk_realm_when_present(tm
     assert result.returncode == 0, result.stderr
     grafana_vars = load(env_dir, "vars_grafana.yml")
     assert grafana_vars["oidc"]["issuer"] == (
-        "https://keycloak.apps.ocp-dev.dev.rhlab/realms/rhdev"
+        "https://keycloak.apps.cluster.example.test/realms/rhdev"
     )
     assert grafana_vars["oidc"]["realm"] == "rhdev"
 

@@ -422,7 +422,7 @@ def test_client_and_oauth_jobs_share_rhbk_target_when_json_has_two_hosts(tmp_pat
         make_preflight(
             rhbk=rhbk_form(
                 hostname="keycloak.apps.ocp-dev.example.test",
-                realm="rhlab",
+                realm="samplerealm",
             ),
             oauth={
                 "client_id": "OpenshiftDev",
@@ -437,7 +437,7 @@ def test_client_and_oauth_jobs_share_rhbk_target_when_json_has_two_hosts(tmp_pat
     assert result.returncode == 0, result.stderr
     data = load(env_dir, "vars_rhbk.yml")
     expected_host = "keycloak.apps.ocp-dev.example.test"
-    expected_realm = "rhlab"
+    expected_realm = "samplerealm"
     assert data["rhbk_hostname"] == expected_host
     assert data["rhbk_realm"] == expected_realm
     assert data["ocp_rhbk_hostname"] == expected_host
@@ -462,7 +462,7 @@ def test_blank_rhbk_realm_fails_for_client_only_before_generation(tmp_path):
             oauth={
                 "client_id": "OpenshiftDev",
                 "keycloak_hostname": "keycloak.apps.ocp.prod.example.test",
-                "realm": "rhlab",
+                "realm": "samplerealm",
             },
         ),
         ["rhbk", "openshift"],
@@ -645,7 +645,6 @@ def test_grafana_oidc_blank_rhbk_realm_fails_and_does_not_invent(tmp_path):
     )
     assert result.returncode != 0
     assert "Grafana OIDC: no Keycloak realm" in result.stderr
-    assert "rhlab" not in result.stderr.lower()
     assert tree_text(env_dir) == {}
 
 

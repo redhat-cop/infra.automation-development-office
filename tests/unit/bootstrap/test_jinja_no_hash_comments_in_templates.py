@@ -59,7 +59,7 @@ def test_scanner_detects_defective_hash_inside_jinja() -> None:
     """
     hits = find_hash_comments_inside_jinja(defective)
     assert hits, "scanner must flag raw # inside Jinja"
-    assert any("Missing rhbk" in line for _, line in hits)
+    assert any("Missing rhbk" in comment for _line_number, comment in hits)
 
 
 def test_scanner_ignores_yaml_comments_that_mention_jinja() -> None:

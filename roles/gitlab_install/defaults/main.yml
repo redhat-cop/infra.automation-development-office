@@ -7,10 +7,14 @@ state: present
 name_space: gitlab-system
 gitlab_install_validate_certs: false
 gitlab_install_hostname: "{{ hostname | default('') }}"
-gitlab_install_storage_size: "20Gi"
+gitlab_install_storage_size: "50Gi"
 gitlab_install_storage_class: ""
+gitlab_install_tls_mode: edge
 gitlab_install_tls_crt: ""
 gitlab_install_tls_key: ""
+gitlab_install_tls_secret_name: ""
+gitlab_install_tls_issuer_name: ""
+gitlab_install_tls_issuer_kind: ClusterIssuer
 gitlab_install_admin_user: gitlab
 gitlab_install_admin_password: ""
 gitlab_install_root_password: ""
@@ -29,22 +33,45 @@ gitlab_install_postgres_image: registry.redhat.io/rhel9/postgresql-15:latest
 gitlab_install_postgres_storage_size: "10Gi"
 gitlab_install_postgres_storage_class: ""
 gitlab_install_postgres_host: ""
+gitlab_install_postgres_port: 5432
 gitlab_install_postgres_ready_retries: 36
 gitlab_install_postgres_ready_delay: 10
 # When true, delete the gitlab-postgresql Deployment+PVC before recreate (wipes DB).
 gitlab_install_postgres_reset_data: false
-# Force-delete GitLab pods that are Terminating on NotReady/unreachable nodes so
-# StatefulSets (PostgreSQL) can reschedule. Default on.
-gitlab_install_recover_stuck_pods: true
-gitlab_install_redis_image: "redis:7-alpine"
-gitlab_install_minio_image: "minio/minio:latest"
-gitlab_install_minio_service: gitlab-minio
+# Force-delete GitLab pods that are Terminating on NotReady/unreachable nodes.
+# Default off. Set true only when an operator explicitly authorizes recovery.
+gitlab_install_recover_stuck_pods: false
+gitlab_install_redis_provision: true
+gitlab_install_redis_host: ""
+gitlab_install_redis_port: 6379
+gitlab_install_redis_password: ""
+gitlab_install_redis_image: registry.redhat.io/rhel9/redis-7:latest
+gitlab_install_redis_storage_size: "8Gi"
+gitlab_install_redis_storage_class: ""
+# New chart 10 installs must choose dedicated or external object storage.
+gitlab_install_object_storage_mode: ""
+gitlab_install_object_storage_endpoint: ""
+gitlab_install_object_storage_port: 9000
+gitlab_install_object_storage_region: us-east-1
+gitlab_install_object_storage_access_key: ""
+gitlab_install_object_storage_secret_key: ""
+gitlab_install_object_storage_tls: false
+gitlab_install_object_storage_tls_verify: true
+gitlab_install_object_storage_path_style: true
+gitlab_install_object_storage_create_buckets: false
+gitlab_install_object_storage_image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
+gitlab_install_object_storage_storage_size: "20Gi"
+gitlab_install_object_storage_storage_class: ""
+gitlab_install_bucket_job_image: registry.access.redhat.com/ubi9/python-311:1
+gitlab_install_disconnected: false
+gitlab_install_replicas: 1
+gitlab_install_minio_service: gitlab-object-storage
 gitlab_install_minio_port: 9000
-gitlab_install_minio_access_key: gitlab
-gitlab_install_minio_secret_key: "{{ gitlab_install_root_password | default('') }}"
 gitlab_install_registry_bucket: gitlab-registry
 gitlab_install_registry_storage_secret: gitlab-registry-storage
 gitlab_install_create_route: true
 gitlab_install_route_name: gitlab
 gitlab_install_route_service: gitlab-webservice-default
 gitlab_install_route_target_port: http-webservice
+gitlab_install_ready_retries: 60
+gitlab_install_ready_delay: 10

@@ -118,7 +118,7 @@ controller_templates:
           required: false
           type: text
           variable: provision_openshift_virt_storage_class
-          default: synology-nfs-csi
+          default: ""
         - question_name: ADO | Network name
           question_description: VM network name from the template spec
           required: false

@@ -38,7 +38,7 @@ Automation Development Office
   roles:
     - role: infra.automation_development_office.ocp_iscsi_storage
       vars:
-        ocp_iscsi_storage_dsm_host: 192.168.0.6
+        ocp_iscsi_storage_dsm_host: 192.0.2.6
         ocp_iscsi_storage_dsm_username: "{{ vault_dsm_user }}"
         ocp_iscsi_storage_dsm_password: "{{ vault_dsm_pass }}"
         ocp_iscsi_storage_connection:

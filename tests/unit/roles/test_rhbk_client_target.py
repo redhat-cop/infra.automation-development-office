@@ -36,9 +36,8 @@ def test_missing_connection_fails_before_keycloak() -> None:
     assert "existing Keycloak hostname and realm" in text
 
 
-def test_oauth_playbook_prefers_rhbk_hostname_and_does_not_invent_rhlab() -> None:
+def test_oauth_playbook_prefers_rhbk_hostname_and_does_not_invent_realm() -> None:
     text = PLAYBOOK.read_text(encoding="utf-8")
-    assert "default('rhlab'" not in text
     assert "default('keycloak.'" not in text
     assert "if (" in text
     assert "rhbk_hostname | default(rhbk_host" in text

@@ -15,9 +15,8 @@ Automation Development Office
 - IdM admin credentials (`vault_idm_admin_password` or `ipaadmin_password`)
 - AD Domain Admin credentials (`vault_ad_trust_admin_password`)
 - For two-way trust: AD DNS conditional forwarder for the IdM domain so AD can
-  resolve IdM SRV records (for example `dev.rhlab` → IdM DC IP)
-- Lab reference (2026-08-11): IdM `idm-trust.dev.rhlab` (192.168.0.63),
-  AD DC `adwindows.ad.lab` (192.168.0.61), realm `AD.LAB`
+  resolve IdM SRV records (for example `idm.example.com` → IdM DC IP)
+- Operator-supplied IdM and AD DNS names, DC hostname, and DC IP
 
 ## 📦 Role Variables
 
@@ -25,7 +24,7 @@ Automation Development Office
 |----------|-------------|
 | `idm_ad_trust_state` | Desired trust state. Default `present`. |
 | `idm_ad_trust_two_way` | When true, establish two-way trust (requires AD DNS forwarder). Default `true`. |
-| `idm_ad_trust_ad_domain` | AD DNS domain. Default `ad.lab`. |
+| `idm_ad_trust_ad_domain` | AD DNS domain. Required; no default. |
 | `idm_ad_trust_ad_realm` | AD Kerberos realm. Default derived from `idm_ad_trust_ad_domain`. |
 | `idm_ad_trust_ad_dc_hostname` | AD domain controller hostname. |
 | `idm_ad_trust_ad_dc_ip` | AD domain controller IP for `/etc/hosts` hint and forward zone. |
@@ -33,7 +32,7 @@ Automation Development Office
 | `idm_ad_trust_ad_admin_password` | AD admin password from vault or extra-vars. |
 | `idm_ad_trust_ipa_admin_password` | IdM admin password for ``redhat.rhel_idm`` modules. |
 | `idm_ad_trust_configure_groups` | Map AD external groups to POSIX groups and sudo. Default `true`. |
-| `idm_ad_trust_map_ad_admins_group` | AD group mapped for admin sudo (for example `Domain Admins@AD.LAB`). |
+| `idm_ad_trust_map_ad_admins_group` | AD group mapped for admin sudo (for example `Domain Admins@AD.EXAMPLE.COM`). |
 | `idm_ad_trust_sudo_ad_users` | Optional list of AD users granted sudo (user@REALM). |
 
 ## 🚀 Role Usage
@@ -44,12 +43,12 @@ Automation Development Office
   vars:
     idm_ad_trust_ipa_admin_password: "{{ vault_idm_admin_password }}"
     idm_ad_trust_ad_admin_password: "{{ vault_ad_trust_admin_password }}"
-    idm_ad_trust_ad_domain: ad.lab
-    idm_ad_trust_ad_dc_hostname: adwindows.ad.lab
-    idm_ad_trust_ad_dc_ip: 192.168.0.61
-    idm_ad_trust_map_ad_admins_group: "Domain Admins@AD.LAB"
+    idm_ad_trust_ad_domain: ad.example.com
+    idm_ad_trust_ad_dc_hostname: dc.ad.example.com
+    idm_ad_trust_ad_dc_ip: 192.0.2.61
+    idm_ad_trust_map_ad_admins_group: "Domain Admins@AD.EXAMPLE.COM"
     idm_ad_trust_sudo_ad_users:
-      - "Administrator@AD.LAB"
+      - "Administrator@AD.EXAMPLE.COM"
   roles:
     - role: infra.automation_development_office.idm_ad_trust
 ```
@@ -58,7 +57,7 @@ Bootstrap playbook: `playbooks/idm/ado-manage-ad-trust-bootstrap.yml`
 
 AAP job template: `ADO | IdM Manage AD Trust` (app option `idm_ad_trust_install`)
 
-After trust, IdM clients need DNS resolution for `AD.LAB`, SSSD IdM domain
+After trust, IdM clients need DNS resolution for `AD.EXAMPLE.COM`, SSSD IdM domain
 configuration, and optional `krb5_validate = False` on the IdM domain stanza
 when SSH account checks fail after successful password auth.
 

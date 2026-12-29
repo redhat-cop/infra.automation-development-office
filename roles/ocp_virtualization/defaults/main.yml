@@ -2,7 +2,7 @@
 # yamllint disable rule:line-length
 vm_name: >-
   {{ provision_openshift_virt_vm_name | default('satellite-server') }}
-# Lab build VMs live here (bridge + Multus), not in rhev-vms by default.
+# Namespace for VMs built by this role.
 vm_namespace: "{{ provision_openshift_virt_namespace | default('ado-built-vm') }}"
 source_kind: >-
   {{ provision_openshift_virt_source_kind | default('DataSource') }}
@@ -28,11 +28,11 @@ cpu_cores_per_socket: >-
   {{ provision_openshift_virt_cpu_cores_per_socket | default(1) }}
 cpu_threads: "{{ provision_openshift_virt_cpu_threads | default(1) }}"
 memory: "{{ provision_openshift_virt_memory | default('8Gi') }}"
-storage_class: "{{ provision_openshift_virt_storage_class | default('synology-nfs-csi') }}"
+storage_class: "{{ provision_openshift_virt_storage_class | default('') }}"
 root_disk_size: >-
   {{ provision_openshift_virt_root_disk_size | default('40Gi') }}
 network_name: "{{ provision_openshift_virt_network_name | default('lan') }}"
-# masquerade (pod) or bridge/multus for lab LAN IPs (e.g. 192.168.0.x)
+# masquerade (pod) or bridge/multus for LAN addresses
 network_mode: "{{ provision_openshift_virt_network_mode | default('bridge') }}"
 multus_nad_name: "{{ provision_openshift_virt_multus_nad_name | default('br-ex-network') }}"
 multus_network_name: >-

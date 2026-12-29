@@ -115,6 +115,7 @@ build_ignore:
   - .pre-commit-hooks.yaml
   - .prettierignore
   - AGENTS.md
+  - docs/ADO-LAB-RESET.md
   - CONTRIBUTING
   - MAINTAINERS
   - devfile.yaml

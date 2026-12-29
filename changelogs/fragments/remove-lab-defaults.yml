@@ -1,0 +1,42 @@
+---
+breaking_changes:
+  - >-
+    OIDC roles and bootstrap playbooks - Removed built-in Keycloak realm
+    defaults. Set the realm explicitly or through the RHBK component. Roles
+    now fail with a clear message when a required realm or issuer is missing.
+  - >-
+    ocp_dev_hub - The default instance name is now ``devhub`` and the catalog
+    URL has no default. Existing installs must set their current instance name
+    to keep managing the same instance.
+  - >-
+    bootstrap_generate_env_vars - Consumer StorageClass defaults are now empty.
+    Roles that require one, such as ``ocp_virtualization`` and
+    ``install_dirsrv``, must be given a value. The class created by
+    ``ocp_nfs_storage``
+    defaults to ``nfs-storage``. Existing installs must set their current
+    StorageClass explicitly.
+  - >-
+    idm_ad_trust - The Active Directory domain and domain controller must be
+    provided. The IdM domain and realm default to the host domain.
+  - >-
+    bootstrap_generate_playbook_repo - The LDAP modify, IdM sudo, and VPN
+    playbooks require their endpoints and inputs. The VPN profile ``default``
+    is renamed ``vpn-users``. The OpenShift Virtualization playbook uses the
+    Multus network in the VM namespace unless one is set.
+  - >-
+    netbox_oidc - The default CA ConfigMap name is now ``netbox-oidc-ca``.
+minor_changes:
+  - >-
+    install_postfix - Added ``install_postfix_myorigin`` and
+    ``install_postfix_myhostname``. The origin defaults to the domain of the
+    SMTP user.
+  - >-
+    bootstrap_generate_env_vars - A missing base domain is derived from
+    ``openshift.apps_domain``.
+  - >-
+    ci - The data exposure scan ignores loopback addresses and known public
+    vendor and Kubernetes domains.
+doc_changes:
+  - >-
+    Replaced environment-specific hostnames and addresses in role
+    documentation with reserved example values.

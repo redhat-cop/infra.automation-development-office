@@ -85,7 +85,7 @@
         ado_vm_defaults.multus_network_name | default('') if (ado_vm_self_service | bool)
         else (
           provision_openshift_virt_multus_network_name
-          | default('rhev-vms/br-ex-network')
+          | default('')
         )
       }}
     app_label: "{{ provision_openshift_virt_app_label }}"

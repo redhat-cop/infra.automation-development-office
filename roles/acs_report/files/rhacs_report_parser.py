@@ -800,7 +800,7 @@ def scrub(text):
         text
     )
 
-    # Scrub standalone FBI/GOV tokens that appear in registry paths,
+    # Scrub standalone agency tokens that appear in registry paths,
     # internal image names, etc.
     text = re.sub(
         r"(?i)(?<![a-z0-9])fbi(?![a-z0-9])",

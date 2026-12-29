@@ -56,8 +56,8 @@ Controller / bootstrap wiring:
   roles:
     - role: infra.automation_development_office.install_gitlab
       vars:
-        install_gitlab_hostname: gitlab-ado.server.lab
-        install_gitlab_external_url: http://gitlab-ado.server.lab
+        install_gitlab_hostname: gitlab-ado.example.com
+        install_gitlab_external_url: http://gitlab-ado.example.com
         install_gitlab_root_password: "{{ vault_gitlab_root_password }}"
         # Optional EE:
         # install_gitlab_edition: ee

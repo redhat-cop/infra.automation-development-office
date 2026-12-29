@@ -601,7 +601,7 @@ def test_standalone_rhel_rhbk_preserves_custom_clients_like_openshift(
         "openshift": {"apps_domain": "apps.example.test"},
         "component_config": {
             "rhbk": {
-                "standalone_hostname": "keycloak.server.lab",
+                "standalone_hostname": "keycloak.example.test",
                 "realm": "demo",
                 "admin_password": "rhbk-admin-pass",
                 "clients": [GRAFANA],

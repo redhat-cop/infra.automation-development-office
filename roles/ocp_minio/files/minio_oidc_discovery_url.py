@@ -88,7 +88,7 @@ def resolve_discovery_url(
     hosts = [hostname] + list(fallback_hostnames or [])
     realms = [realm] + list(fallback_realms or [])
     host = first_nonempty(*hosts)
-    realm_name = first_nonempty(*realms) or "rhlab"
+    realm_name = first_nonempty(*realms)
     built = build_issuer_url(host, realm_name)
     return ensure_discovery_url(built) if built else ""
 

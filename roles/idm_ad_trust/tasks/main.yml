@@ -8,8 +8,10 @@
       - idm_ad_trust_ipa_admin_password | length > 0
       - idm_ad_trust_ad_admin_password | length > 0
     fail_msg: >-
-      Set idm_ad_trust_ipa_admin_password (or vault_idm_admin_password) and
+      Set idm_ad_trust_ad_domain, idm_ad_trust_ad_dc_ip,
+      idm_ad_trust_ipa_admin_password (or vault_idm_admin_password), and
       idm_ad_trust_ad_admin_password before establishing the trust.
+      In preflight these are component_config.idm.ad_domain and ad_dc_ip.
 
 - name: Ensure ipa-server-trust-ad packages present
   ansible.builtin.dnf:
@@ -19,7 +21,7 @@
       - oddjob-mkhomedir
     state: present
 
-- name: Optionally leave FIPS for trust creation (AvMC requirement)
+- name: Optionally leave FIPS for trust creation
   when: idm_ad_trust_disable_fips_during_setup | bool
   ansible.builtin.command: update-crypto-policies --set DEFAULT
   changed_when: true
@@ -126,7 +128,7 @@
     state: absent
   no_log: true
 
-- name: Enlarge AD trust ID range (AvMC large RID fix)
+- name: Enlarge AD trust ID range (large RID fix)
   when: idm_ad_trust_state == 'present'
   redhat.rhel_idm.ipaidrange:
     ipaadmin_password: "{{ idm_ad_trust_ipa_admin_password }}"

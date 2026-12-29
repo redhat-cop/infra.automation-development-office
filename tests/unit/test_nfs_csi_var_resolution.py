@@ -39,7 +39,6 @@ def test_defaults_use_dedicated_claim():
     for line in defaults.splitlines():
         if line.strip().startswith("ocp_nfs_storage_test_pvc_name:"):
             assert "ado-nfs-csi-test-pvc" in line
-            assert "synology-nfs-pvc" not in line
             break
     else:
         raise AssertionError("ocp_nfs_storage_test_pvc_name missing from defaults")
@@ -51,8 +50,6 @@ def test_role_reports_independent_results_and_bound_wait():
     assert "ocp_nfs_storage_result:" in tasks
     assert "NFS CSI | Print validation summary" in tasks
     assert "NFS CSI | Fail Bootstrap when required NFS validation failed" in tasks
-    defaults = DEFAULTS.read_text(encoding="utf-8")
-    assert "synology-nfs-pvc" in defaults  # docs/defaults still warn about lab claim
 
 
 def test_no_self_default_assignment_pattern():

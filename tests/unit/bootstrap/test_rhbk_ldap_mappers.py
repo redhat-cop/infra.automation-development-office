@@ -256,7 +256,7 @@ def _run_overlay(tmp_path: Path, rhbk_cfg: dict, extra_preflight: dict | None = 
         yaml.safe_dump(
             {
                 "ldap_config": {
-                    "usersDn": "cn=users,cn=accounts,dc=server,dc=lab",
+                    "usersDn": "cn=users,cn=accounts,dc=example,dc=test",
                     "bindCredential": "seed-password",
                 },
                 "ldap_user_mappers": [],
@@ -279,7 +279,7 @@ def _run_overlay(tmp_path: Path, rhbk_cfg: dict, extra_preflight: dict | None = 
                 "federation_provider": "freeipa",
                 "federation_ldap_url": "ldap://idm.example.test",
                 "federation_bind_dn": "cn=Directory Manager",
-                "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+                "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
                 "federation_bind_password": "new-password",
                 **rhbk_cfg,
             }
@@ -324,7 +324,7 @@ def test_overlay_explicit_verify_sync_and_custom_mapper(tmp_path: Path):
     (env_dir / "env" / "vault_rhbk.yml").write_text(
         yaml.safe_dump(
             {
-                "ldap_config": {"usersDn": "cn=users,cn=accounts,dc=server,dc=lab"},
+                "ldap_config": {"usersDn": "cn=users,cn=accounts,dc=example,dc=test"},
                 "ldap_user_mappers": [
                     {
                         "name": "employeeNumber",
@@ -349,7 +349,7 @@ def test_overlay_explicit_verify_sync_and_custom_mapper(tmp_path: Path):
                 "federation_provider": "freeipa",
                 "federation_ldap_url": "ldap://idm.example.test",
                 "federation_bind_dn": "cn=Directory Manager",
-                "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+                "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
                 "federation_bind_password": "pw",
                 "federation_verify_sync": True,
             }

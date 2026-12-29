@@ -18,7 +18,10 @@
     bootstrap_generate_env_vars_base_domain: >-
       {{
         bootstrap_generate_env_vars_preflight.domain
-        | default('prod.rhlab')
+        | default(
+            ((bootstrap_generate_env_vars_preflight.openshift | default({}, true)).apps_domain | default('', true))
+            | regex_replace('^apps[.]', '')
+          )
       }}
     bootstrap_generate_env_vars_component: >-
       {{
@@ -761,6 +764,10 @@
       - bootstrap_generate_env_vars_base_domain is defined
       - bootstrap_generate_env_vars_base_domain | length > 0
     fail_msg: "Base domain is required."
+  # Preflight JSON without a domain key (for example AAP-only runs) may leave it empty.
+  when: >-
+    bootstrap_generate_env_vars_preflight is not defined
+    or 'domain' in bootstrap_generate_env_vars_preflight
 
 - name: Ask platform
   ansible.builtin.pause:

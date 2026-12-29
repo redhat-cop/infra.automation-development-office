@@ -67,11 +67,11 @@ def _run(
             "--events",
             _dump(td, "events", resources.get("events", [])),
             "--namespace",
-            "aap-chad",
+            "aap-sample",
             "--instance",
-            "aap-chad",
+            "aap-sample",
             "--api-host",
-            "https://api.ocp-dev.dev.rhlab:6443",
+            "https://api.cluster.example.test:6443",
             "--version",
             "stable-2.7",
             "--attempt",
@@ -105,7 +105,7 @@ def _run(
 
 PLATFORM_OK = [
     {
-        "metadata": {"name": "aap-chad"},
+        "metadata": {"name": "aap-sample"},
         "spec": {
             "database": {
                 "postgres_storage_class": "synology-iscsi-storage",
@@ -127,12 +127,12 @@ PLATFORM_OK = [
 ROUTE = [
     {
         "metadata": {
-            "name": "aap-chad",
-            "labels": {"app.kubernetes.io/name": "aap-chad"},
+            "name": "aap-sample",
+            "labels": {"app.kubernetes.io/name": "aap-sample"},
         },
         "spec": {
-            "host": "aap-chad-aap-chad.apps.ocp-dev.dev.rhlab",
-            "to": {"name": "aap-chad"},
+            "host": "aap-sample-aap-sample.apps.cluster.example.test",
+            "to": {"name": "aap-sample"},
         },
         "status": {
             "ingress": [{"conditions": [{"type": "Admitted", "status": "True"}]}]
@@ -140,10 +140,10 @@ ROUTE = [
     }
 ]
 
-SVC = [{"metadata": {"name": "aap-chad"}, "spec": {"ports": [{"port": 80}]}}]
+SVC = [{"metadata": {"name": "aap-sample"}, "spec": {"ports": [{"port": 80}]}}]
 EPS = [
     {
-        "metadata": {"labels": {"kubernetes.io/service-name": "aap-chad"}},
+        "metadata": {"labels": {"kubernetes.io/service-name": "aap-sample"}},
         "endpoints": [
             {"addresses": ["10.0.0.1"], "conditions": {"ready": True}}
         ],
@@ -151,7 +151,7 @@ EPS = [
 ]
 PVC = [
     {
-        "metadata": {"name": "postgres-15-aap-chad-0"},
+        "metadata": {"name": "postgres-15-aap-sample-0"},
         "spec": {
             "storageClassName": "synology-iscsi-storage",
             "resources": {"requests": {"storage": "20Gi"}},
@@ -160,12 +160,12 @@ PVC = [
     }
 ]
 PODS = [
-    _ready_pod("aap-chad-gateway-x"),
-    _ready_pod("aap-chad-postgres-15-0"),
-    _ready_pod("aap-chad-redis-0"),
+    _ready_pod("aap-sample-gateway-x"),
+    _ready_pod("aap-sample-postgres-15-0"),
+    _ready_pod("aap-sample-redis-0"),
 ]
-CTRL = [{"metadata": {"name": "aap-chad-controller"}}]
-HUB = [{"metadata": {"name": "aap-chad-hub"}}]
+CTRL = [{"metadata": {"name": "aap-sample-controller"}}]
+HUB = [{"metadata": {"name": "aap-sample-hub"}}]
 
 
 def test_healthy_installation_discovers_live_route_url():
@@ -186,7 +186,7 @@ def test_healthy_installation_discovers_live_route_url():
     )
     assert (
         result["route"]["url"]
-        == "https://aap-chad-aap-chad.apps.ocp-dev.dev.rhlab"
+        == "https://aap-sample-aap-sample.apps.cluster.example.test"
     )
     assert result["eda"]["status"] == "Disabled by configuration"
 
@@ -211,7 +211,7 @@ def test_gateway_ready_controller_hub_missing():
 def test_platform_failure_true():
     fail = [
         {
-            "metadata": {"name": "aap-chad"},
+            "metadata": {"name": "aap-sample"},
             "spec": {
                 "database": {"postgres_storage_class": "synology-iscsi-storage"}
             },

@@ -21,7 +21,7 @@ Automation Development Office
 | Variable | Description |
 |----------|-------------|
 | `rhbk_hostname` | Keycloak route host used to create or update the client. |
-| `rhbk_realm` | Existing realm that already contains, or will contain, the client. Required even when Realm creation is not selected. Overlay does not invent `Dev` or `rhlab`. |
+| `rhbk_realm` | Existing realm that already contains, or will contain, the client. Required even when Realm creation is not selected. Overlay does not invent a realm name. |
 | `rhbk_client` | Client ID to create or update. |
 | `rhbk_admin_user` | Keycloak admin user. |
 | `rhbk_admin_password` | Keycloak admin password. |

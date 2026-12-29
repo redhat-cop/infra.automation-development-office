@@ -22,7 +22,7 @@ def base_preflight(*, rhbk=False, minio=None):
         "minio": {
             "oidc_enabled": True,
             "oidc_client_id": "minio",
-            "keycloak_realm": "rhlab",
+            "keycloak_realm": "samplerealm",
             "fetch_oidc_secret_from_rhbk": True,
             **(minio or {}),
         }
@@ -135,7 +135,7 @@ def test_minio_verify_ssl_not_taken_from_openshift_oauth_when_rhbk_selected():
 def test_discovery_url_from_hostname_and_custom_realm():
     pf = base_preflight(
         minio={
-            "keycloak_hostname": "keycloak.apps.ocp-dev.dev.rhlab",
+            "keycloak_hostname": "keycloak.apps.cluster.example.test",
             "keycloak_realm": "Dev",
             "keycloak_admin_user": "admin",
             "keycloak_admin_password": "kc-pass",
@@ -145,11 +145,11 @@ def test_discovery_url_from_hostname_and_custom_realm():
     )
     settings = preflight_oidc.resolve_minio_keycloak_settings(pf, {"minio"})
     expected = (
-        "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+        "https://keycloak.apps.cluster.example.test/realms/Dev"
         "/.well-known/openid-configuration"
     )
     assert settings["discoveryUrl"] == expected
-    assert settings["issuer"] == "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+    assert settings["issuer"] == "https://keycloak.apps.cluster.example.test/realms/Dev"
     assert preflight_oidc.resolve_minio_oidc_discovery_url(pf, {"minio"}) == expected
     assert preflight_oidc.validate_minio_keycloak_settings(pf, {"minio"}) == []
 

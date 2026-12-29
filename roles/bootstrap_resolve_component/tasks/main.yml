@@ -55,7 +55,7 @@
             'https://thanos-querier-openshift-monitoring.'
             ~ (
                 bootstrap_resolve_component_app_domain
-                | default('apps.ocp-dev.dev.rhlab')
+                | default('')
               ),
             true
           )

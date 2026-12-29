@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """Run ansible-doc against a built collection without amazon.aws installed.
 
 Reproduces the Automation Hub import failure mode where

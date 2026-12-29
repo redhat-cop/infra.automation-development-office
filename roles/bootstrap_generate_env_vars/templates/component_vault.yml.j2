@@ -26,7 +26,8 @@ grafana_admin_password: ""
 {% elif component_name == '389ds' or component_name == 'dirsrv' %}
 # install_dirsrv expects vault_dirsrv.yml with top-level key dirsrv:
 dirsrv:
-  ds_suffix: "dc=prod,dc=rhlab"
+{% set ds_domain = (bootstrap_generate_env_vars_base_domain | default('', true)) | string | trim | trim('.') %}
+  ds_suffix: "{{ ('dc=' ~ (ds_domain.split('.') | join(',dc='))) if ds_domain else '' }}"
   ocp_dirsrv_manager_password: ""
   repl_manager_password: ""
   test_user_uid: testuser

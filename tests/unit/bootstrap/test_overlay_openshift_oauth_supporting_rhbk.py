@@ -317,7 +317,6 @@ def test_focused_oauth_realm_rhdev_is_not_left_for_registry_default(tmp_path):
     assert data["ocp_oidc_auth_rhbk_realm"] == "rhdev"
     assert data["rhbk_realm"] == "rhdev"
     assert data["ocp_rhbk_realm"] == "rhdev"
-    assert data["rhbk_realm"] != "rhlab"
 
 
 def test_replaced_openshift_token_is_written_to_generated_vault(tmp_path):

@@ -1,0 +1,123 @@
+# yamllint disable rule:line-length
+- name: GitLab TLS | Require cert-manager issuer
+  ansible.builtin.fail:
+    msg: >-
+      TLS mode cert_manager needs gitlab_install_tls_issuer_name and
+      gitlab_install_tls_issuer_kind (Issuer or ClusterIssuer).
+      Discover issuers in Preflight. ADO does not select cert-manager automatically.
+  when:
+    - gitlab_install_tls_mode == 'cert_manager'
+    - (gitlab_install_tls_issuer_name | default('') | string | trim | length) == 0
+
+- name: GitLab TLS | Wait for cert-manager CRDs when selected
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: certificates.cert-manager.io
+  register: gitlab_install_cert_manager_crd
+  until: (gitlab_install_cert_manager_crd.resources | default([]) | length) > 0
+  retries: 30
+  delay: 10
+  when: gitlab_install_tls_mode == 'cert_manager'
+
+- name: GitLab TLS | Create cert-manager Certificate
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: cert-manager.io/v1
+      kind: Certificate
+      metadata:
+        name: gitlab-tls
+        namespace: "{{ name_space }}"
+      spec:
+        secretName: gitlab-tls-secret
+        dnsNames:
+          - "{{ gitlab_install_hostname }}"
+        issuerRef:
+          name: "{{ gitlab_install_tls_issuer_name }}"
+          kind: "{{ gitlab_install_tls_issuer_kind | default('ClusterIssuer') }}"
+  when: gitlab_install_tls_mode == 'cert_manager'
+
+- name: GitLab TLS | Wait for Certificate Ready
+  kubernetes.core.k8s_info:
+    api_version: cert-manager.io/v1
+    kind: Certificate
+    name: gitlab-tls
+    namespace: "{{ name_space }}"
+  register: gitlab_install_certificate
+  until: >-
+    (gitlab_install_certificate.resources | default([]) | length) > 0
+    and (
+      gitlab_install_certificate.resources[0].status.conditions | default([])
+      | selectattr('type', 'equalto', 'Ready')
+      | selectattr('status', 'equalto', 'True')
+      | list
+      | length
+    ) > 0
+  retries: 60
+  delay: 10
+  when: gitlab_install_tls_mode == 'cert_manager'
+
+- name: GitLab TLS | Require existing secret name
+  ansible.builtin.fail:
+    msg: TLS mode existing_secret needs gitlab_install_tls_secret_name.
+  when:
+    - gitlab_install_tls_mode == 'existing_secret'
+    - (gitlab_install_tls_secret_name | default('') | string | trim | length) == 0
+
+- name: GitLab TLS | Look up existing TLS Secret
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitlab_install_tls_secret_name }}"
+    namespace: "{{ name_space }}"
+  register: gitlab_install_existing_tls_secret
+  when: gitlab_install_tls_mode == 'existing_secret'
+
+- name: GitLab TLS | Fail when existing TLS Secret is missing
+  ansible.builtin.fail:
+    msg: >-
+      TLS Secret {{ gitlab_install_tls_secret_name }} was not found in {{ name_space }}.
+  when:
+    - gitlab_install_tls_mode == 'existing_secret'
+    - (gitlab_install_existing_tls_secret.resources | default([]) | length) == 0
+
+- name: GitLab TLS | Require manual certificate and key
+  ansible.builtin.fail:
+    msg: TLS mode manual needs gitlab_install_tls_crt and gitlab_install_tls_key.
+  when:
+    - gitlab_install_tls_mode == 'manual'
+    - (
+        (gitlab_install_tls_crt | default('') | string | trim | length) == 0
+        or (gitlab_install_tls_key | default('') | string | trim | length) == 0
+      )
+
+- name: GitLab TLS | Create manual TLS Secret
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: gitlab-tls-secret
+        namespace: "{{ name_space }}"
+      type: kubernetes.io/tls
+      stringData:
+        tls.crt: "{{ gitlab_install_tls_crt }}"
+        tls.key: "{{ gitlab_install_tls_key }}"
+  when: gitlab_install_tls_mode == 'manual'
+  no_log: true
+
+- name: GitLab TLS | Record TLS Secret name for chart values
+  ansible.builtin.set_fact:
+    gitlab_install_tls_secret_effective: >-
+      {{
+        gitlab_install_tls_secret_name
+        if gitlab_install_tls_mode == 'existing_secret'
+        else (
+          'gitlab-tls-secret'
+          if gitlab_install_tls_mode in ['cert_manager', 'manual']
+          else ''
+        )
+      }}
+  changed_when: false

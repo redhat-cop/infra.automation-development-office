@@ -55,7 +55,7 @@
         quay_keycloak_realm: >-
           {{
             quay_keycloak_realm
-            | default(rhbk_realm | default(ocp_rhbk_realm | default('rhlab')))
+            | default(rhbk_realm, true) | default(ocp_rhbk_realm, true) | default('', true)
           }}
   roles:
     - role: infra.automation_development_office.ocp_namespace

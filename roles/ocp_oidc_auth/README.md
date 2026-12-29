@@ -44,8 +44,9 @@ That keeps OpenShift OAuth on the same Keycloak the RHBK Client job used.
 When OpenShift OAuth owns the connection (`ocp_oidc_auth_owns_connection`,
 focused Configure OpenShift or external Keycloak), the explicit
 `ocp_oidc_auth_rhbk_realm` wins over inherited `rhbk_realm` and over the
-framework default `rhlab`. Overlay also writes that realm onto `rhbk_realm`
-so `bootstrap_resolve_component` cannot export `rhlab` over `rhdev`.
+an empty framework realm. Overlay also writes that realm onto `rhbk_realm`
+so `bootstrap_resolve_component` cannot export a stale realm over the
+operator-selected value.
 
 Keycloak TLS verification stays on unless `ocp_rhbk_verify_ssl` is an explicit
 false. OpenShift CA discovery that gets HTTP 401 reports invalid or expired

@@ -27,38 +27,38 @@ class SuccessLoginTests(unittest.TestCase):
     def test_metrics_keep_failure_labels_and_add_success_without_error(self):
         text = build_metrics(
             {
-                "rhlab": [
+                "example": [
                     {
                         "type": "LOGIN_ERROR",
                         "time": 1700000001000,
                         "clientId": "grafana-client",
-                        "ipAddress": "10.0.0.2",
+                        "ipAddress": "192.0.2.2",
                         "error": "invalid_user_credentials",
                         "details": {"username": "bob"},
                     }
                 ]
             },
             {
-                "rhlab": [
+                "example": [
                     {
                         "type": "LOGIN",
                         "time": 1700000002000,
                         "clientId": "grafana-client",
-                        "ipAddress": "10.0.0.3",
+                        "ipAddress": "192.0.2.3",
                         "details": {"username": "alice"},
                     }
                 ]
             },
         )
         self.assertIn(
-            'keycloak_login_failure_events{realm="rhlab",username="bob",'
+            'keycloak_login_failure_events{realm="example",username="bob",'
             'client_id="grafana-client",error="invalid_user_credentials",'
-            'ip="10.0.0.2"} 1',
+            'ip="192.0.2.2"} 1',
             text,
         )
         self.assertIn(
-            'keycloak_login_success_events{realm="rhlab",username="alice",'
-            'client_id="grafana-client",ip="10.0.0.3"} 1',
+            'keycloak_login_success_events{realm="example",username="alice",'
+            'client_id="grafana-client",ip="192.0.2.3"} 1',
             text,
         )
         self.assertNotIn("keycloak_login_success_events{error=", text)

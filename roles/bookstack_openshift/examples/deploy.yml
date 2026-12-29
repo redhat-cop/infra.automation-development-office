@@ -5,10 +5,10 @@
   vars:
     bookstack_namespace: bookstack
     bookstack_validate_certs: false
-    bookstack_apps_domain: apps.ocp.prod.rhlab
-    bookstack_route_host: bookstack.apps.ocp.prod.rhlab
-    bookstack_storage_class: synology-nfs-csi
-    bookstack_db_storage_class: synology-nfs-csi
+    bookstack_apps_domain: apps.example.com
+    bookstack_route_host: bookstack.apps.example.com
+    bookstack_storage_class: nfs-storage
+    bookstack_db_storage_class: nfs-storage
     bookstack_image_pull_policy: IfNotPresent
   environment:
     K8S_AUTH_HOST: "{{ lookup('env', 'K8S_AUTH_HOST') | default(omit, true) }}"

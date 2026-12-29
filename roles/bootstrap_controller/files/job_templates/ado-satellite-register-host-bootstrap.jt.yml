@@ -1,7 +1,7 @@
 ---
 controller_templates:
   - name: ADO | Register Host to Satellite
-    description: Bootstrap - Register RHEL host to Satellite (sat.server.lab)
+    description: Bootstrap - Register RHEL host to Satellite
     organization: '{{ bootstrap_controller_organization }}'
     playbook: playbooks/satellite/ado-register-to-satellite-bootstrap.yml
     inventory: '{{ bootstrap_controller_rhel_inventory_name }}'

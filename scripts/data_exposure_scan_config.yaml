@@ -39,6 +39,31 @@ categories:
     value_regex:
       - '\.example(\.|$)'
       - '(^|\.)example\.'
+      # Kubernetes API groups, labels, CSI drivers, and in-cluster DNS.
+      - '^k8s\.ovn\.org$'
+      - '^operators\.coreos\.com$'
+      - '^che\.eclipse\.org$'
+      - '^efs\.csi\.aws\.com$'
+      - '^eks\.amazonaws\.com$'
+      - '^csi\.san\.synology\.com$'
+      - '(^|\.)cluster\.local$'
+      # YAML tag namespace used by PyYAML.
+      - '^yaml\.org$'
+      # Public upstream sources, registries, and documentation.
+      - '^github\.com$'
+      - '(^|\.)githubusercontent\.com$'
+      - '(^|\.)gitlab\.com$'  # Includes the apps.gitlab.com API group.
+      - '(^|\.)grafana\.com$'
+      - '(^|\.)openshift\.com$'
+      - '^ansible\.com$'
+      - '^pypi\.org$'
+      - '^hub\.docker\.com$'
+      - '^docs\.kernel\.org$'
+      # Public vulnerability feeds.
+      - '^nvd\.nist\.gov$'
+      - '^www\.cisa\.gov$'
+      # Account seeded by the upstream BookStack image.
+      - '^admin\.com$'
 
   org:
     value_contains: []
@@ -57,4 +82,6 @@ categories:
 
   private_ip:
     value_contains: []
-    value_regex: []
+    value_regex:
+      # Loopback is the same on every host and exposes no environment.
+      - '^127\.0\.0\.1$'

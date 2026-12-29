@@ -33,9 +33,9 @@ def test_freeipa_defaults_use_ipauniqueid_not_nsuniqueid():
     cfg = mod.build_rhbk_ldap_config(
         public={
             "federation_provider": "freeipa",
-            "federation_ldap_url": "ldap://idm.server.lab",
-            "federation_bind_dn": "uid=bind,cn=users,cn=accounts,dc=server,dc=lab",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_ldap_url": "ldap://idm.example.test",
+            "federation_bind_dn": "uid=bind,cn=users,cn=accounts,dc=example,dc=test",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
         },
         secret={"federation_bind_password": "secret"},
     )
@@ -43,7 +43,7 @@ def test_freeipa_defaults_use_ipauniqueid_not_nsuniqueid():
     assert cfg["searchScope"] == "2"
     assert "posixAccount" in cfg["userObjectClasses"]
     assert cfg["vendor"] == "rhds"
-    assert cfg["connectionUrl"] == "ldap://idm.server.lab"
+    assert cfg["connectionUrl"] == "ldap://idm.example.test"
     assert cfg["bindDn"].startswith("uid=bind")
 
 
@@ -53,7 +53,7 @@ def test_cn_accounts_users_dn_selects_freeipa_even_when_vendor_rhds():
         public={
             "federation_provider": "ldap",
             "federation_vendor": "rhds",
-            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_ldap_url": "ldaps://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
             "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=com",
         },
@@ -73,9 +73,9 @@ def test_cn_accounts_users_dn_selects_freeipa_even_when_vendor_rhds():
 def test_empty_form_strings_do_not_wipe_existing_ldap_config():
     mod = _load_helper()
     existing = {
-        "connectionUrl": "ldap://idm.server.lab",
+        "connectionUrl": "ldap://idm.example.test",
         "bindDn": "cn=Directory Manager",
-        "usersDn": "cn=users,cn=accounts,dc=server,dc=lab",
+        "usersDn": "cn=users,cn=accounts,dc=example,dc=test",
         "bindCredential": "keep-me",
         "uuidLDAPAttribute": "ipaUniqueID",
     }
@@ -89,7 +89,7 @@ def test_empty_form_strings_do_not_wipe_existing_ldap_config():
         secret={"federation_bind_password": ""},
         existing=existing,
     )
-    assert cfg["connectionUrl"] == "ldap://idm.server.lab"
+    assert cfg["connectionUrl"] == "ldap://idm.example.test"
     assert cfg["bindDn"] == "cn=Directory Manager"
     assert cfg["bindCredential"] == "keep-me"
     assert not mod.required_ldap_fields_missing(cfg)
@@ -100,9 +100,9 @@ def test_blank_existing_connection_url_cleared_and_filled_from_form():
     cfg = mod.build_rhbk_ldap_config(
         public={
             "federation_provider": "freeipa",
-            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_ldap_url": "ldap://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
         },
         secret={"federation_bind_password": "pw"},
         existing={
@@ -111,7 +111,7 @@ def test_blank_existing_connection_url_cleared_and_filled_from_form():
             "bindCredential": "old-pw",
         },
     )
-    assert cfg["connectionUrl"] == "ldap://idm.server.lab"
+    assert cfg["connectionUrl"] == "ldap://idm.example.test"
     assert cfg["bindDn"] == "cn=Directory Manager"
     assert cfg["bindCredential"] == "pw"
 
@@ -134,9 +134,9 @@ def test_build_ldap_group_mapper_config_uses_form_mode_and_groups_dn():
 def test_group_mapper_defaults_from_users_dn():
     mod = _load_helper()
     groups = mod.freeipa_ldap_group_mapper_defaults(
-        "cn=users,cn=accounts,dc=server,dc=lab"
+        "cn=users,cn=accounts,dc=example,dc=test"
     )
-    assert groups["groups.dn"] == "cn=groups,cn=accounts,dc=server,dc=lab"
+    assert groups["groups.dn"] == "cn=groups,cn=accounts,dc=example,dc=test"
     assert groups["membership.ldap.attribute"] == "member"
     assert groups["membership.attribute.type"] == "DN"
 
@@ -153,14 +153,14 @@ def test_merge_ldap_config_into_vault_preserves_password_and_drops_blanks():
     changed = mod.merge_ldap_config_into_vault(
         vault,
         {
-            "connectionUrl": "ldap://idm.server.lab",
-            "usersDn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "connectionUrl": "ldap://idm.example.test",
+            "usersDn": "cn=users,cn=accounts,dc=example,dc=test",
             "bindCredential": "",
             "uuidLDAPAttribute": "ipaUniqueID",
         },
     )
     assert changed is True
-    assert vault["ldap_config"]["connectionUrl"] == "ldap://idm.server.lab"
+    assert vault["ldap_config"]["connectionUrl"] == "ldap://idm.example.test"
     assert vault["ldap_config"]["bindCredential"] == "vault-pw"
     assert "" not in vault["ldap_config"].values()
 
@@ -181,7 +181,7 @@ def _run_overlay(
                     "connectionUrl": "",
                     "bindDn": "",
                     "bindCredential": "seed-password",
-                    "usersDn": "cn=users,cn=accounts,dc=server,dc=lab",
+                    "usersDn": "cn=users,cn=accounts,dc=example,dc=test",
                 }
             }
         ),
@@ -231,23 +231,23 @@ def test_overlay_builds_ldap_config_without_empty_wipe(tmp_path: Path):
         {
             "federation_name": "LDAP",
             "federation_provider": "freeipa",
-            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_ldap_url": "ldap://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
             "federation_bind_password": "new-password",
         },
     )
     ldap = out["vault"]["ldap_config"]
-    assert ldap["connectionUrl"] == "ldap://idm.server.lab"
+    assert ldap["connectionUrl"] == "ldap://idm.example.test"
     assert ldap["bindDn"] == "cn=Directory Manager"
     assert ldap["bindCredential"] == "new-password"
     assert ldap["uuidLDAPAttribute"] == "ipaUniqueID"
     assert ldap["searchScope"] == "2"
     public = out["vars"].get("ldap_config_public") or {}
-    assert public.get("connectionUrl") == "ldap://idm.server.lab"
+    assert public.get("connectionUrl") == "ldap://idm.example.test"
     assert "bindCredential" not in public
     groups = out["vars"].get("ldap_group_config") or {}
-    assert groups.get("groups.dn") == "cn=groups,cn=accounts,dc=server,dc=lab"
+    assert groups.get("groups.dn") == "cn=groups,cn=accounts,dc=example,dc=test"
 
 
 def test_overlay_empty_form_keeps_seed_password_and_fills_url(tmp_path: Path):
@@ -257,14 +257,14 @@ def test_overlay_empty_form_keeps_seed_password_and_fills_url(tmp_path: Path):
         {
             "federation_name": "LDAP",
             "federation_provider": "freeipa",
-            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_ldap_url": "ldap://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
             "federation_bind_password": "",
         },
     )
     ldap = out["vault"]["ldap_config"]
-    assert ldap["connectionUrl"] == "ldap://idm.server.lab"
+    assert ldap["connectionUrl"] == "ldap://idm.example.test"
     assert ldap["bindCredential"] == "seed-password"
 
 
@@ -273,8 +273,8 @@ def test_overlay_group_mapper_without_federation_uses_form_fields(tmp_path: Path
         tmp_path,
         {
             "federation_name": "IDM",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
-            "group_mapper_groups_dn": "ou=Groups,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
+            "group_mapper_groups_dn": "ou=Groups,dc=example,dc=test",
             "group_mapper_sync_mode": "IMPORT",
             "group_mapper_membership_attribute": "member",
             "group_mapper_membership_attribute_type": "DN",
@@ -285,7 +285,7 @@ def test_overlay_group_mapper_without_federation_uses_form_fields(tmp_path: Path
     )
     groups = out["vars"].get("ldap_group_config") or {}
     assert out["vars"].get("rhbk_federation_name") == "IDM"
-    assert groups.get("groups.dn") == "ou=Groups,dc=server,dc=lab"
+    assert groups.get("groups.dn") == "ou=Groups,dc=example,dc=test"
     assert groups.get("mode") == "IMPORT"
     assert groups.get("preserve.group.inheritance") == "true"
     assert "ldap_config" not in out["vars"] or not out["vars"].get("ldap_config_public")
@@ -338,9 +338,9 @@ def test_plain_ldap_does_not_enable_starttls_or_skip_truststore():
     cfg = mod.build_rhbk_ldap_config(
         public={
             "federation_provider": "ldap",
-            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_ldap_url": "ldap://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
             "federation_skip_tls_verify": True,
             "federation_start_tls": False,
         },
@@ -354,7 +354,7 @@ def test_ldaps_and_starttls_honor_skip_tls():
     mod = _load_helper()
     verified = mod.build_rhbk_ldap_config(
         public={
-            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_ldap_url": "ldaps://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
             "federation_users_dn": "cn=users,dc=example,dc=com",
             "federation_skip_tls_verify": False,
@@ -363,7 +363,7 @@ def test_ldaps_and_starttls_honor_skip_tls():
     )
     skipped = mod.build_rhbk_ldap_config(
         public={
-            "federation_ldap_url": "ldap://idm.server.lab",
+            "federation_ldap_url": "ldap://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
             "federation_users_dn": "cn=users,dc=example,dc=com",
             "federation_start_tls": True,
@@ -383,9 +383,9 @@ def test_overlay_writes_rhbk_verify_ssl_from_skip_tls(tmp_path: Path):
         tmp_path / "verify",
         {
             "skip_tls_verify": False,
-            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_ldap_url": "ldaps://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
             "federation_bind_password": "pw",
         },
     )
@@ -393,9 +393,9 @@ def test_overlay_writes_rhbk_verify_ssl_from_skip_tls(tmp_path: Path):
         tmp_path / "skip",
         {
             "skip_tls_verify": True,
-            "federation_ldap_url": "ldaps://idm.server.lab",
+            "federation_ldap_url": "ldaps://idm.example.test",
             "federation_bind_dn": "cn=Directory Manager",
-            "federation_users_dn": "cn=users,cn=accounts,dc=server,dc=lab",
+            "federation_users_dn": "cn=users,cn=accounts,dc=example,dc=test",
             "federation_bind_password": "pw",
             "federation_skip_tls_verify": True,
         },

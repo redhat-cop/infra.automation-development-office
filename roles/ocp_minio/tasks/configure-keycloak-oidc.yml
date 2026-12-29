@@ -93,9 +93,9 @@
     ocp_minio_rhbk_realm: >-
       {{
         minio_keycloak_realm
-        | default(rhbk_realm)
-        | default(ocp_rhbk_realm)
-        | default('rhlab')
+        | default(rhbk_realm, true)
+        | default(ocp_rhbk_realm, true)
+        | default('', true)
       }}
     ocp_minio_rhbk_admin_user: >-
       {{

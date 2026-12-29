@@ -16,9 +16,9 @@ netbox_oidc_auto_create_user: true
 # Local admin remains available (Helm superuser); password managed outside this role.
 netbox_oidc_secret_name: netbox-oidc
 
-# Lab Keycloak uses IPA/router PEMs. Prefer CA trust via netbox_oidc_ca_bundle
-# (ConfigMap netbox-lab-ca + REQUESTS_CA_BUNDLE on the Deployment — applied live).
+# For a private Keycloak CA, prefer trust via netbox_oidc_ca_bundle
+# (ConfigMap netbox-oidc-ca + REQUESTS_CA_BUNDLE on the Deployment).
 # SOCIAL_AUTH_VERIFY_SSL defaults false so Contoller JT re-runs stay safe without a mount.
 netbox_oidc_ca_bundle: "{{ bookstack_oidc_ca_bundle | default('') }}"
-netbox_oidc_ca_configmap: netbox-lab-ca
+netbox_oidc_ca_configmap: netbox-oidc-ca
 netbox_oidc_verify_ssl: false

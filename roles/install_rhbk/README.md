@@ -50,7 +50,7 @@ does not unzip into the EE; upload only stages the zip into bootstrap `files/`.
       vars:
         install_rhbk_platform: openshift
         name_space: keycloak
-        ocp_rhbk_hostname: keycloak.apps.ocp.prod.rhlab
+        ocp_rhbk_hostname: keycloak.apps.example.com
 ```
 
 ### Standalone (RHEL) — Satellite / HTTP URL
@@ -62,10 +62,10 @@ does not unzip into the EE; upload only stages the zip into bootstrap `files/`.
     - role: infra.automation_development_office.install_rhbk
       vars:
         install_rhbk_platform: rhel
-        rhbk_hostname: keycloak-ado.server.lab
+        rhbk_hostname: keycloak-ado.example.com
         rhbk_admin_password: "{{ vault_rhbk_admin_password }}"
         install_rhbk_standalone_zip_source: url
-        install_rhbk_standalone_zip_url: http://sat.server.lab/pub/rhbk-26.6.5.zip
+        install_rhbk_standalone_zip_url: http://satellite.example.com/pub/rhbk-26.6.5.zip
 ```
 
 Contoller JTs: `ado-install-rhbk-standalone-bootstrap`, RHBK deploy/configure

@@ -1,3 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later-0
 # ---
 # defaults file for advanced-cluster-management
+---
+# Mail identity for the relay. Defaults use the domain of the SMTP login.
+install_postfix_myorigin: "{{ (smtp_user | default('') | string).split('@')[-1] if '@' in (smtp_user | default('') | string) else name_space ~ '.svc' }}"
+install_postfix_myhostname: "relay.{{ install_postfix_myorigin }}"

@@ -13,7 +13,7 @@ Automation Development Office
 - Collection: `kubernetes.core`
 - OpenShift/Kubernetes credentials via `K8S_AUTH_*` or kubeconfig
 - An existing NetBox Helm release (ConfigMap `netbox` in the target namespace)
-- A confidential Keycloak client (default id `netbox` in realm `rhlab`) with a
+- A confidential Keycloak client (default id `netbox` in the operator-supplied realm) with a
   client secret
 
 ## 📦 Role Variables
@@ -24,14 +24,14 @@ Automation Development Office
 | `netbox_oidc_namespace` | Namespace of the NetBox release. Default `netbox`. |
 | `netbox_oidc_release` | Helm release name (documentation / audit). Default `netbox`. |
 | `netbox_oidc_validate_certs` | Verify the Kubernetes API TLS certificate. Default `true`. |
-| `netbox_oidc_issuer` | OIDC issuer URL. Default `https://keycloak.apps.ocp.prod.rhlab/realms/rhlab`. |
+| `netbox_oidc_issuer` | OIDC issuer URL. Empty until hostname and realm are set. |
 | `netbox_oidc_client_id` | Keycloak client id. Default `netbox`. |
 | `netbox_oidc_client_secret` | Confidential client secret (required when state is `present`). |
 | `netbox_oidc_login_required` | When true, NetBox requires login. Default `false`. |
 | `netbox_oidc_auto_create_user` | Reserved for future NetBox auto-create mapping. Default `true`. |
 | `netbox_oidc_secret_name` | Kubernetes Secret that stores OIDC key/secret. Default `netbox-oidc`. |
 | `netbox_oidc_ca_bundle` | Optional PEM CA bundle for Keycloak TLS trust. |
-| `netbox_oidc_ca_configmap` | ConfigMap name for the CA bundle. Default `netbox-lab-ca`. |
+| `netbox_oidc_ca_configmap` | ConfigMap name for the CA bundle. Default `netbox-oidc-ca`. |
 | `netbox_oidc_verify_ssl` | When false, social-auth skips TLS verify for OIDC discovery. Default `false`. |
 
 ## 🚀 Role Usage
@@ -41,12 +41,12 @@ Automation Development Office
 #### ado-configure-netbox-oidc-bootstrap.yml
 
 ```yaml
-- name: ADO | Configure NetBox OIDC (Keycloak RHLAB)
+- name: ADO | Configure NetBox OIDC (Keycloak)
   hosts: localhost
   gather_facts: false
   vars:
     netbox_oidc_state: "{{ state | default('present') }}"
-    netbox_oidc_issuer: https://keycloak.apps.ocp.prod.rhlab/realms/rhlab
+    netbox_oidc_issuer: https://keycloak.apps.example.com/realms/example
     netbox_oidc_client_id: netbox
     netbox_oidc_client_secret: "{{ vault_netbox_oidc_client_secret }}"
   environment:
@@ -62,8 +62,8 @@ in at the NetBox login page with OpenID Connect.
 
 ## 🧪 Role Molecule Testing
 
-No dedicated Molecule scenario. Validate against a lab NetBox namespace and the
-existing `rhlab` realm.
+No dedicated Molecule scenario. Validate against a NetBox namespace and the
+existing Keycloak realm.
 
 ```bash
 ansible-playbook playbooks/netbox/ado-configure-netbox-oidc-bootstrap.yml \

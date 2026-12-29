@@ -440,8 +440,8 @@ OIDC job and does not add RHBK to the selected component list or create
 Keycloak clients. External Keycloak and manual issuer values are kept.
 Leftover ``oidc.issuer`` values are replaced unless ``issuer_manual`` is
 true. Overlay writes ``oidc.verify_ssl`` / ``oidc.skip_tls_verify`` from
-the Grafana OIDC TLS setting. Overlay does not invent ``Dev`` or
-``rhlab``. Mapping method is OpenShift-only.
+the Grafana OIDC TLS setting. Overlay does not invent a realm name.
+Mapping method is OpenShift-only.
 
 Grafana nested credentials stay in ``vault_grafana.yml``. Overlay vaults
 ``oidc.client_secret``, datasource ``bearer_token`` values, SMTP
@@ -494,7 +494,7 @@ With RHBK in the run, OpenShift OAuth always uses that Keycloak instance and
 realm. Leftover ``openshift.oauth_rhbk`` hostname, realm, and admin values are
 ignored so a previous export cannot silently point OAuth at a different
 Keycloak. Client-only and other existing-Keycloak RHBK operations require
-``component_config.rhbk.realm``; overlay does not invent ``Dev`` or ``rhlab``
+``component_config.rhbk.realm``; overlay does not invent a realm name
 from the environment name. Use the OAuth-only path (RHBK not selected) for an
 external Keycloak. RHBK's own ``rhbk_hostname``, ``rhbk_realm`` and ``rhbk_admin_*``
 are left alone. Without RHBK, ``vars_rhbk.yml`` and ``vault_rhbk.yml`` are

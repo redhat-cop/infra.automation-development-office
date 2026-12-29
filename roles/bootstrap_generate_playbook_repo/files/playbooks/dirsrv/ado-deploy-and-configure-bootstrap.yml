@@ -6,7 +6,7 @@
     # Registry key in components_defaults (flat operator/app vars live here).
     component: 389ds
   vars_files:
-    # GitLab bootstrap-sample historically names these vault_dirsrv / vars_dirsrv
+    # Older generated repos name these vault_dirsrv / vars_dirsrv
     # (not vault_389ds). Load those so passwords under dirsrv: are available.
     - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/infra_config_vars.yml"
     - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_openshift.yml"

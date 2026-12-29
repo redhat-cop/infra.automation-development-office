@@ -49,7 +49,7 @@ def _row(**kw):
 
 ROWS = [
     _row(
-        namespace="chad-devspaces",
+        namespace="team-devspaces",
         image="registry.redhat.io/devspaces/udi-rhel9:latest",
         repository="registry.redhat.io/devspaces/udi-rhel9",
         cve="CVE-2024-1",
@@ -61,7 +61,7 @@ ROWS = [
         deployment="udi",
     ),
     _row(
-        namespace="chad-devspaces",
+        namespace="team-devspaces",
         image="registry.redhat.io/devspaces/udi-rhel9:latest",
         repository="registry.redhat.io/devspaces/udi-rhel9",
         cve="CVE-2024-2",
@@ -120,12 +120,12 @@ class FilterableRollupsTest(unittest.TestCase):
         rows = [
             r
             for r in self.analysis["filterable_remediation"]
-            if r["Namespace"] == "chad-devspaces"
+            if r["Namespace"] == "team-devspaces"
         ]
         self.assertEqual(sum(r["Findings"] for r in rows), 2)
 
     def test_multi_namespace_no_dup(self):
-        wanted = {"chad-devspaces", "aap"}
+        wanted = {"team-devspaces", "aap"}
         rows = [
             r
             for r in self.analysis["filterable_remediation"]

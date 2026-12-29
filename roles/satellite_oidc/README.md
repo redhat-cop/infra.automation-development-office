@@ -4,7 +4,7 @@ Wire a Red Hat Satellite server to Keycloak / Red Hat build of Keycloak (RHBK)
 for OpenID Connect login.
 
 The role creates the confidential OIDC client with `infra.automation_development_office.rhbk_client`
-(default client id `ado-satellite` in realm `rhlab`), fetches the client secret,
+(default client id `ado-satellite` in the operator-supplied realm), fetches the client secret,
 enables Foreman Keycloak on the Satellite host, and applies Satellite OIDC
 settings (`authorize_login_delegation`, issuer, audience, JWKS, logout URL).
 
@@ -34,8 +34,8 @@ Automation Development Office
 | `satellite_oidc_create_client` | Create/update the Keycloak client with `infra.automation_development_office.rhbk_client`. Default `true`. |
 | `satellite_oidc_configure_satellite` | Enable OIDC on the Satellite host. Default `true`. |
 | `satellite_oidc_client_id` | Keycloak client id. Default `ado-satellite`. |
-| `satellite_oidc_realm` | Keycloak realm. Default `rhlab`. |
-| `satellite_oidc_keycloak_url` | Keycloak base URL. Default `https://keycloak.apps.ocp.prod.rhlab`. |
+| `satellite_oidc_realm` | Keycloak realm. Required; no default. |
+| `satellite_oidc_keycloak_url` | Keycloak base URL. Required; no default. |
 | `satellite_oidc_issuer` | OIDC issuer URL. Derived from hostname + realm when empty. |
 | `satellite_oidc_client_secret` | Existing client secret. Fetched from Keycloak when empty. |
 | `satellite_oidc_admin_user` | Keycloak admin user. Falls back to `rhbk_admin_user` / `admin`. |
@@ -71,11 +71,11 @@ Sign in at `https://<satellite>/users/extlogin` after the role completes.
 
 ## 🧪 Role Molecule Testing
 
-No dedicated Molecule scenario. Validate against a lab Satellite and the
-existing `rhlab` realm.
+No dedicated Molecule scenario. Validate against a Satellite host and the
+existing Keycloak realm.
 
 ```bash
-ansible-playbook -i sat.server.lab, \
+ansible-playbook -i satellite.example.com, \
   playbooks/satellite/ado-configure-satellite-oidc-bootstrap.yml
 ```
 

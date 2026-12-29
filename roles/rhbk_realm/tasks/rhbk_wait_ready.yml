@@ -5,7 +5,7 @@
 - name: Normalize Keycloak hostname for realm wait
   ansible.builtin.set_fact:
     # On OpenShift, prefer the route host. rhbk_hostname may still carry a
-    # stale UI default (keycloak-ado.server.lab) from preflight passthrough.
+    # stale standalone hostname from preflight passthrough.
     rhbk_realm_wait_hostname: >-
       {{
         (

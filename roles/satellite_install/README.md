@@ -113,8 +113,8 @@ Define the Satellite installation configuration in your playbook or inventory us
         lv_size: 20g
     satellite_install_dns_device: ens192
     satellite_install_dns_servers:
-      - 10.0.0.10
-      - 10.0.0.11
+      - 192.0.2.10
+      - 192.0.2.11
     satellite_install_dns_search:
       - example.com
   roles:

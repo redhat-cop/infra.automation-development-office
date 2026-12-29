@@ -6,28 +6,17 @@
 
 - name: Normalize grafana_install vars from component resolve / playbook
   ansible.builtin.set_fact:
-    # Prefer OpenShift route hostname over RHEL standalone lab default.
+    # Prefer an explicit OpenShift route hostname when one is set.
     grafana_install_hostname: >-
       {{
         (
           (
             hostname
-            if (
-              (hostname | default('') | string | trim | length) > 0
-              and ('server.lab' not in (hostname | default('') | string))
-            )
+            if ((hostname | default('') | string | trim | length) > 0)
             else (
               grafana_hostname
-              if (
-                (grafana_hostname | default('') | string | trim | length) > 0
-                and ('server.lab' not in (grafana_hostname | default('') | string))
-              )
-              else (
-                hostname
-                | default(grafana_hostname)
-                | default(grafana_install_hostname)
-                | default('')
-              )
+              if ((grafana_hostname | default('') | string | trim | length) > 0)
+              else (grafana_install_hostname | default(''))
             )
           )
           | string

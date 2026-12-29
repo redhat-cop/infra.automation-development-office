@@ -25,9 +25,9 @@
           {{
             dev_hub_hostname
             | default(hostname)
-            | default('backstage-' ~ (dev_hub_instance_name | default('chad-lab')) ~ '-rhdh.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))
+            | default('backstage-' ~ (dev_hub_instance_name | default('devhub')) ~ '-rhdh.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))
           }}
-        dev_hub_instance_name: "{{ dev_hub_instance_name | default('chad-lab') }}"
+        dev_hub_instance_name: "{{ dev_hub_instance_name | default('devhub') }}"
   roles:
     - role: infra.automation_development_office.ocp_namespace
     - role: infra.automation_development_office.ocp_operatorgroups

@@ -56,9 +56,9 @@ Default images: `solidnerd/bookstack:24.12.1` (port 8080), `mariadb:11`.
     - role: infra.automation_development_office.bookstack_openshift
       vars:
         bookstack_validate_certs: false
-        bookstack_apps_domain: apps.ocp.prod.rhlab
-        bookstack_route_host: bookstack.apps.ocp.prod.rhlab
-        bookstack_storage_class: synology-nfs-csi
+        bookstack_apps_domain: apps.example.com
+        bookstack_route_host: bookstack.apps.example.com
+        bookstack_storage_class: nfs-storage
         bookstack_use_anyuid: true
         bookstack_oidc_enabled: true
 ```

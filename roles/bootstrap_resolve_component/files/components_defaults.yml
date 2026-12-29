@@ -412,9 +412,9 @@ components_defaults:
     dirsrv_image: "quay.io/389ds/dirsrv:c9s"
     ocp_dirsrv_image: "quay.io/389ds/dirsrv:c9s"
 
-    # storage (override via preflight / vars_dirsrv; match common lab CSI default)
+    # storage (set storage_class_name via preflight / vars_dirsrv)
     pvc_size: "10Gi"
-    storage_class_name: synology-nfs-csi
+    storage_class_name: ""
 
     # ports
     ldap_port: 3389
@@ -511,8 +511,15 @@ components_defaults:
     gitlab_install_root_password: ""
     gitlab_install_admin_user: gitlab
     gitlab_install_admin_password: ""
-    gitlab_install_storage_size: 20Gi
+    gitlab_install_storage_size: 50Gi
     gitlab_install_storage_class: ""
+    gitlab_install_tls_mode: edge
+    gitlab_install_object_storage_mode: ""
+    gitlab_install_redis_provision: true
+    gitlab_install_recover_stuck_pods: false
+    gitlab_install_postgres_storage_size: 10Gi
+    gitlab_install_redis_storage_size: 8Gi
+    gitlab_install_object_storage_storage_size: 20Gi
 
     root_password_secret: gitlab-root-password
 
@@ -872,7 +879,7 @@ components_defaults:
     quay_oidc_enabled: true
     quay_oidc_client_id: quay
     quay_oidc_service_id: keycloak
-    quay_keycloak_realm: rhlab
+    quay_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm, true) | default('', true) }}"
     ocp_quay_storage_backend: local
     quay_storage_backend: local
     ocp_quay_s3_bucket: quay
@@ -904,9 +911,9 @@ components_defaults:
       - redhat-developer-hub-operator-sub
     # Wait for operator Deployment in openshift-operators after Sub lands there.
     operator_wait_namespace: openshift-operators
-    dev_hub_instance_name: chad-lab
-    dev_hub_hostname: "backstage-chad-lab-rhdh.{{ bootstrap_resolve_component_app_domain }}"
-    dev_hub_keycloak_realm: rhlab
+    dev_hub_instance_name: devhub
+    dev_hub_hostname: "backstage-devhub-rhdh.{{ bootstrap_resolve_component_app_domain }}"
+    dev_hub_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm, true) | default('', true) }}"
     dev_hub_keycloak_client_id: rhdh
     dev_hub_gitlab_host: "gitlab-git.{{ bootstrap_resolve_component_app_domain }}"
     dev_hub_catalog_url: ""
@@ -952,8 +959,8 @@ components_defaults:
     ocp_rhbk_hostname: "keycloak.{{ bootstrap_resolve_component_app_domain }}"
     # Alias used by federation / IdP / mapper roles (same host as Hostname/URL).
     rhbk_host: "keycloak.{{ bootstrap_resolve_component_app_domain }}"
-    rhbk_realm: rhlab
-    ocp_rhbk_realm: rhlab
+    rhbk_realm: ""
+    ocp_rhbk_realm: ""
     rhbk_enabled: true
     rhbk_admin_user: admin
     ocp_rhbk_admin_user: admin
@@ -1002,7 +1009,7 @@ components_defaults:
     # false skips management and does not uninstall an existing exporter.
     keycloak_login_events_exporter_enabled: false
     keycloak_login_events_exporter_namespace: grafana
-    keycloak_login_events_realms: rhlab
+    keycloak_login_events_realms: ""
 
     # Flattened name — dotted keys are skipped by resolve_component export.
     openshift_oidc_auth:
@@ -1026,8 +1033,8 @@ components_defaults:
     rhbk_hostname: ""
     rhbk_host: ""
     install_rhbk_standalone_hostname: ""
-    rhbk_realm: rhlab
-    ocp_rhbk_realm: rhlab
+    rhbk_realm: ""
+    ocp_rhbk_realm: ""
     rhbk_enabled: true
     rhbk_admin_user: admin
     ocp_rhbk_admin_user: admin
@@ -1214,14 +1221,14 @@ components_defaults:
     name_space: bookstack
     bookstack_namespace: bookstack
     bookstack_route_host: "bookstack.{{ bootstrap_resolve_component_app_domain }}"
-    bookstack_storage_class: synology-nfs-csi
-    bookstack_db_storage_class: synology-nfs-csi
+    bookstack_storage_class: ""
+    bookstack_db_storage_class: ""
     bookstack_use_anyuid: true
     bookstack_container_port: 8080
     bookstack_admin_email: admin@admin.com
     bookstack_oidc_enabled: true
     bookstack_oidc_client_id: bookstack
-    bookstack_oidc_issuer: "https://keycloak.{{ bootstrap_resolve_component_app_domain }}/realms/{{ rhbk_realm | default(ocp_rhbk_realm | default('rhlab')) }}"
+    bookstack_oidc_issuer: "{{ ('https://keycloak.' ~ bootstrap_resolve_component_app_domain ~ '/realms/' ~ (rhbk_realm | default(ocp_rhbk_realm, true) | default('', true))) if ((rhbk_realm | default(ocp_rhbk_realm, true) | default('', true)) | length) > 0 else '' }}"
     bookstack_oidc_issuer_discover: true
 
   # NetBox IPAM/DCIM (Helm); OIDC wired by ado-configure-netbox-oidc-bootstrap.yml.
@@ -1231,7 +1238,7 @@ components_defaults:
     hostname: "netbox.{{ bootstrap_resolve_component_app_domain }}"
     netbox_oidc_enabled: true
     netbox_oidc_client_id: netbox
-    netbox_oidc_issuer: "https://keycloak.{{ bootstrap_resolve_component_app_domain }}/realms/{{ rhbk_realm | default(ocp_rhbk_realm | default('rhlab')) }}"
+    netbox_oidc_issuer: "{{ ('https://keycloak.' ~ bootstrap_resolve_component_app_domain ~ '/realms/' ~ (rhbk_realm | default(ocp_rhbk_realm, true) | default('', true))) if ((rhbk_realm | default(ocp_rhbk_realm, true) | default('', true)) | length) > 0 else '' }}"
 
   ldap_auth_openshift:
     enabled: true
@@ -1259,7 +1266,7 @@ components_defaults:
     minio_oidc_display_name: Keycloak
     minio_oidc_claim_name: policy
     minio_oidc_policy_value: consoleAdmin
-    minio_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm | default('rhlab')) }}"
+    minio_keycloak_realm: "{{ rhbk_realm | default(ocp_rhbk_realm, true) | default('', true) }}"
     minio_keycloak_namespace: keycloak
     oidc:
       enabled: true

@@ -41,7 +41,7 @@ def base_preflight(**extra):
         "component_config": {
             "aap": {
                 "hostname": "aap.apps.example.test",
-                "namespace": "aap-chad",
+                "namespace": "aap-sample",
                 "install_during_bootstrap": True,
                 "install_target": "openshift",
                 "deployment_version": "2.7",
@@ -164,7 +164,7 @@ def test_aap_utilities_root_combine_simulation_places_database_under_spec(tmp_pa
     base_cr = {
         "apiVersion": "aap.ansible.com/v1alpha1",
         "kind": "AnsibleAutomationPlatform",
-        "metadata": {"name": "aap-chad", "namespace": "aap-chad"},
+        "metadata": {"name": "aap-sample", "namespace": "aap-sample"},
         "spec": {
             "controller": {"disabled": False},
             "hub": {"disabled": False},

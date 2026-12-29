@@ -43,7 +43,7 @@
         install_rhbk_platform: openshift
         rhbk_platform: openshift
     # Prefer OpenShift route host. Never keep UI/default VM standalone_hostname
-    # (e.g. keycloak-ado.server.lab) when ocp_rhbk_hostname / hostname is set.
+    # when ocp_rhbk_hostname / hostname is set.
     - name: ADO | Normalize RHBK OpenShift install vars
       ansible.builtin.set_fact:
         rhbk_hostname: >-

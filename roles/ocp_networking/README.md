@@ -147,7 +147,7 @@ tenant's first secondary network.
                 role: Primary
                 topology: Layer2
                 subnets:
-                  - cidr: "10.100.10.0/24"
+                  - cidr: "192.0.2.0/24"
                 ipam:
                   lifecycle: Persistent
                 namespace_selector:
@@ -170,7 +170,7 @@ tenant's first secondary network.
               egress_ip:
                 enabled: true
                 addresses:
-                  - 10.100.0.50
+                  - 192.0.2.50
 ```
 
 ### Running a single phase

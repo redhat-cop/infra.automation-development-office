@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Contoller playbook path: playbooks/vpn/ado-manage-vpn-access-bootstrap.yml
 # Single self-contained playbook (no roles — Contoller role discovery is unreliable).
-- name: ADO | Manage VPN / lab access (approve or deny)
+- name: ADO | Manage VPN access (approve or deny)
   hosts: localhost
   gather_facts: false
   connection: local
@@ -16,9 +16,9 @@
     vpn_access_username: ""
     vpn_access_email: ""
     vpn_access_display_name: ""
-    vpn_access_profile: lab-access
+    vpn_access_profile: default
     vpn_access_reason: ""
-    vpn_access_deny_reason: Your lab / VPN access request was denied.
+    vpn_access_deny_reason: Your VPN access request was denied.
     # Optional override for reset_password (otherwise vault_lab_user_password is used).
     vpn_access_new_password: ""
     # Include plaintext password in reset email only when portal/operator opts in
@@ -30,49 +30,49 @@
     vpn_access_send_email: true
     vpn_access_attach_ovpn: true
 
-    vpn_access_ipa_host: idm.server.lab
+    # Endpoints come from group_vars/all/<env>/vars_{idm,unifi,smtp}.yml or extra vars.
+    vpn_access_ipa_host: ""
     vpn_access_ipa_user: admin
     vpn_access_ipa_pass: ""
     vpn_access_ipa_validate_certs: false
     vpn_access_idm_groups:
       - vpn-users
-      - lab-users
     # No password is shipped in this seed. The initial password for approved or reset users comes
     # from Vault (vault_lab_user_password) or from the request (new_password / temp_password).
     vpn_access_default_password: ""
     vpn_access_idm_password: ""
     vpn_access_unifi_user_password: ""
 
-    vpn_access_unifi_url: https://192.168.0.1
+    vpn_access_unifi_url: ""
     vpn_access_unifi_user: ""
     vpn_access_unifi_password: ""
     vpn_access_unifi_api_key: ""
     vpn_access_unifi_site: default
     vpn_access_unifi_validate_certs: false
-    vpn_access_unifi_vpn_server: 184.15.245.219
+    vpn_access_unifi_vpn_server: ""
     vpn_access_unifi_vpn_type: openvpn
     # Required for OpenVPN "Local" users shown under VPN Server in UniFi UI.
     vpn_access_unifi_tunnel_type: 3
     vpn_access_unifi_tunnel_medium_type: 1
     vpn_access_unifi_group_policy: GLOBAL
     vpn_access_unifi_profile_groups:
-      lab-access: vpn-lab
+      default: vpn-users
       developer: vpn-developers
       observability: vpn-observability
       cluster-admin: vpn-admins
       network-admin: vpn-netops
 
-    vpn_access_smtp_host: in-v3.mailjet.com
+    vpn_access_smtp_host: ""
     vpn_access_smtp_port: 587
     vpn_access_smtp_user: ""
     vpn_access_smtp_password: ""
-    vpn_access_smtp_from: ado-cluster-portal@ocp.prod.rhlab
+    vpn_access_smtp_from: ""
     vpn_access_smtp_secure: starttls
 
-    vpn_access_portal_url: https://portal.rhlabchad.com
+    vpn_access_portal_url: ""
     vpn_access_ovpn_content: ""
-    vpn_access_ovpn_path: "{{ playbook_dir }}/../../files/vpn/ado_lab.ovpn"
-    vpn_access_ovpn_filename: ado_lab.ovpn
+    vpn_access_ovpn_path: ""
+    vpn_access_ovpn_filename: ado_vpn.ovpn
     vpn_access_ovpn_port: 1194
     vpn_access_ovpn_proto: tcp
     vpn_access_workdir: /tmp/ado-vpn-access
@@ -120,6 +120,8 @@
         vpn_access_smtp_port: "{{ smtp_port | default(vpn_access_smtp_port) }}"
         vpn_access_smtp_user: "{{ smtp_user | default(vpn_access_smtp_user) }}"
         vpn_access_smtp_from: "{{ smtp_from | default(vpn_access_smtp_from) }}"
+        vpn_access_portal_url: "{{ portal_url | default(vpn_access_portal_url) }}"
+        vpn_access_ovpn_path: "{{ ovpn_path | default(vpn_access_ovpn_path) }}"
 
     - name: ADO | Map secret vault aliases into playbook facts
       ansible.builtin.set_fact:
@@ -153,6 +155,32 @@
           (from portal / AAP extra_vars). Username may be derived from the
           email local-part when omitted.
 
+    - name: ADO | Require the IdM host
+      ansible.builtin.assert:
+        that:
+          - vpn_access_ipa_host | length > 0
+        fail_msg: Set ipa_host in group_vars/all/<env>/vars_idm.yml or extra vars.
+      when:
+        - vpn_access_action in ['approve', 'reset_password']
+        - vpn_access_create_idm | bool
+
+    - name: ADO | Require the UniFi controller URL
+      ansible.builtin.assert:
+        that:
+          - vpn_access_unifi_url | length > 0
+        fail_msg: Set unifi_controller_url in group_vars/all/<env>/vars_unifi.yml or extra vars.
+      when:
+        - vpn_access_action in ['approve', 'reset_password']
+        - vpn_access_create_unifi | bool
+
+    - name: ADO | Require SMTP settings before making changes
+      ansible.builtin.assert:
+        that:
+          - vpn_access_smtp_host | length > 0
+          - vpn_access_smtp_from | length > 0
+        fail_msg: Set smtp_host and smtp_from in group_vars/all/<env>/vars_smtp.yml or extra vars.
+      when: vpn_access_send_email | bool
+
     - name: ADO | Normalize VPN access username
       ansible.builtin.set_fact:
         vpn_access_username_safe: >-
@@ -162,7 +190,7 @@
             | regex_replace('[^a-z0-9._-]', '')
             | truncate(32, true, '', 0)
           }}
-        vpn_access_ovpn_filename: ado_lab.ovpn
+        vpn_access_ovpn_filename: ado_vpn.ovpn
 
     - name: ADO | Split display name for IdM given/sn
       ansible.builtin.set_fact:
@@ -188,7 +216,7 @@
         - vpn_access_action in ['approve', 'reset_password']
         - (vpn_access_create_idm | bool) or (vpn_access_create_unifi | bool)
 
-    - name: ADO | Use lab default password for IdM
+    - name: ADO | Use default password for IdM
       ansible.builtin.set_fact:
         vpn_access_idm_password: "{{ vpn_access_default_password }}"
       no_log: true
@@ -196,7 +224,7 @@
         - vpn_access_action in ['approve', 'reset_password']
         - vpn_access_create_idm | bool
 
-    - name: ADO | Use lab default password for UniFi / VPN
+    - name: ADO | Use default password for UniFi / VPN
       ansible.builtin.set_fact:
         vpn_access_unifi_password_gen: "{{ vpn_access_unifi_user_password }}"
       no_log: true
@@ -219,7 +247,7 @@
           - vpn_access_new_password | length > 0
         fail_msg: >-
           email_include_password is true but new_password/temp_password was not
-          provided. Refusing to email the lab default password.
+          provided. Refusing to email the default password.
       when:
         - vpn_access_action == 'reset_password'
         - vpn_access_send_email | bool
@@ -237,7 +265,7 @@
         - vpn_access_create_idm | bool
 
     # IdM via HTTPS JSON-RPC from Contoller EE (no SSH, no ipalib on IdM host).
-    # redhat.rhel_idm requires ipalib on the IdM server and is blocked in this lab.
+    # redhat.rhel_idm requires ipalib on the IdM server.
     - name: ADO | Ensure IdM user exists
       community.general.ipa_user:
         ipa_host: "{{ vpn_access_ipa_host }}"
@@ -341,7 +369,7 @@
         vpn_access_unifi_group: >-
           {{
             vpn_access_unifi_profile_groups[vpn_access_profile]
-            | default(vpn_access_unifi_profile_groups['lab-access'])
+            | default(vpn_access_unifi_profile_groups['default'])
           }}
       when:
         - vpn_access_action in ['approve', 'reset_password']
@@ -518,7 +546,7 @@
           }}).
           HTTP 403 on create usually means the CSRF token is wrong (must be the
           csrfToken UUID from the login TOKEN JWT, not the full JWT) or the
-          account lacks Network write. Prefer cookie auth with portal-admin, or
+          account lacks Network write. Prefer cookie auth with an admin account, or
           set unifi_api_key (UniFi OS → Admins → API key with Network permission).
           IdM may already exist; fix UniFi credentials and re-run approve.
       when:
@@ -738,12 +766,12 @@
         subject: >-
           {{
             {
-              'approve': '[ADO Lab] Access approved — IdM + VPN credentials and OVPN',
-              'deny': '[ADO Lab] VPN / lab access denied',
+              'approve': '[ADO] Access approved — IdM + VPN credentials and OVPN',
+              'deny': '[ADO] VPN access denied',
               'reset_password': (
-                '[ADO Lab] Password reset — temporary password'
+                '[ADO] Password reset — temporary password'
                 if (vpn_access_email_include_password | default(false) | bool)
-                else '[ADO Lab] Password reset confirmation — IdM + VPN'
+                else '[ADO] Password reset confirmation — IdM + VPN'
               )
             }[vpn_access_mail_kind]
           }}

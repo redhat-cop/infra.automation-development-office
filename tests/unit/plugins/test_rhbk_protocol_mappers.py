@@ -52,7 +52,6 @@ def _load_filter():
 def _ansible_bin() -> str:
     for candidate in (
         os.environ.get("ANSIBLE_BIN"),
-        "/home/chelliot/.venvs/ansible-k8s/bin/ansible",
         shutil.which("ansible"),
     ):
         if candidate and Path(candidate).exists():
@@ -73,9 +72,7 @@ def _find_keycloak_client_module() -> Path:
     for path in search:
         if path.exists():
             return path
-    tarball = Path(
-        "/home/chelliot/openshift/git/github-ado/ado-preflight-ui/collections/community-general-13.1.0.tar.gz"
-    )
+    tarball = ROOT.parent / "ado-preflight-ui/collections/community-general-13.1.0.tar.gz"
     if tarball.exists():
         extract_dir = Path("/tmp/ado-community-general-13.1.0")
         module_path = extract_dir / "plugins/modules/keycloak_client.py"

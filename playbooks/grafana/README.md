@@ -60,7 +60,7 @@ Set `grafana_skip_group_vars: true` to force survey/extra_vars only.
 ## Example extra vars - datasources
 
 ```yaml
-grafana_hostname: grafana.apps.ocp-dev.dev.rhlab
+grafana_hostname: grafana.apps.example.com
 grafana_admin_user: admin
 grafana_admin_password: '***'
 
@@ -68,7 +68,7 @@ grafana_datasources:
   - name: Openshift-Prod
     prometheus_route_name: thanos-querier
   - name: Openshift-Dev
-    prometheus_url: https://thanos-querier-openshift-monitoring.apps.ocp-dev.dev.rhlab
+    prometheus_url: https://thanos-querier-openshift-monitoring.apps.example.com
     bearer_token: '***'
 
 # Optional: import JSON from git
@@ -85,7 +85,7 @@ For remote Prometheus without OpenShift API access, always set
 ## Example extra vars - folders / dashboards / alerts
 
 ```yaml
-grafana_hostname: grafana.apps.ocp-dev.dev.rhlab
+grafana_hostname: grafana.apps.example.com
 grafana_admin_password: '***'
 
 grafana_folders:

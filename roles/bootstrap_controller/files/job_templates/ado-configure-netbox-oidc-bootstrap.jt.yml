@@ -2,7 +2,7 @@
 controller_templates:
   - name: ADO | Configure NetBox OIDC
     description: >-
-      Bootstrap - Wire NetBox Helm to Keycloak OIDC (RHLAB realm).
+      Bootstrap - Wire NetBox Helm to Keycloak OIDC.
     organization: '{{ bootstrap_controller_organization }}'
     playbook: playbooks/netbox/ado-configure-netbox-oidc-bootstrap.yml
     inventory: '{{ bootstrap_controller_inventory_name }}'
@@ -22,7 +22,7 @@ controller_templates:
     survey_enabled: true
     survey_spec:
       name: ADO | Configure NetBox OIDC Survey
-      description: NetBox → Keycloak RHLAB
+      description: NetBox → Keycloak OIDC
       spec:
         - question_name: ADO | Do you want to install or remove?
           required: true

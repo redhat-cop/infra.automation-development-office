@@ -1,19 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ---
 # Two-way IdM ↔ Active Directory trust (password path for SSH/sudo).
-# Based on SCRUBBED-AvMC-IPA-Installation-Configuration-v1.0.pdf §2.6 / §2.8
-# and the MFA lab lessons (DNS forwarders, idrange, external groups, sudo).
+# Covers DNS forwarders, idrange, external groups, and sudo.
 
 idm_ad_trust_state: present
 # Two-way requires AD DNS to resolve the IdM domain (conditional forwarder).
 idm_ad_trust_two_way: true
 
-# IdM realm / domain (example: SERVER.LAB / server.lab)
-idm_ad_trust_ipa_realm: "{{ ansible_domain | upper | default('SERVER.LAB') }}"
-idm_ad_trust_ipa_domain: "{{ ansible_domain | default('server.lab') }}"
+# IdM realm / domain come from inventory facts or explicit vars.
+idm_ad_trust_ipa_realm: "{{ (ansible_facts['domain'] | default('')) | upper }}"
+idm_ad_trust_ipa_domain: "{{ ansible_facts['domain'] | default('') }}"
 
-# AD forest (override via group_vars / extra-vars; lab example: ad.lab / .61)
-idm_ad_trust_ad_domain: ad.lab
+# AD forest is required; set via group_vars or extra-vars.
+idm_ad_trust_ad_domain: ""
 idm_ad_trust_ad_realm: "{{ idm_ad_trust_ad_domain | upper }}"
 idm_ad_trust_ad_dc_hostname: ""
 idm_ad_trust_ad_dc_ip: ""
@@ -42,13 +41,13 @@ idm_ad_trust_configure_firewall: true
 # AD DNS is usually unsigned; leave validation on and forward zones SERVFAIL.
 idm_ad_trust_disable_dnssec_validation: true
 
-# FIPS: AvMC says two-way trust setup does not work in FIPS; optionally toggle
+# FIPS: two-way trust setup may not work in FIPS; optionally toggle
 idm_ad_trust_disable_fips_during_setup: false
 idm_ad_trust_crypto_policy_after: "DEFAULT"
-# After trust, MFA lab used: FIPS:AD-SUPPORT:SHA1 when staying FIPS-ish
+# Alternative after trust when staying close to FIPS: FIPS:AD-SUPPORT:SHA1
 idm_ad_trust_crypto_policy_ad_support: "DEFAULT:AD-SUPPORT"
 
-# ID range (AvMC bugfix for large RIDs)
+# ID range (sized for large RIDs)
 idm_ad_trust_idrange_size: 1000000000
 idm_ad_trust_sssd_ldap_idmap_range_size: 2000000
 

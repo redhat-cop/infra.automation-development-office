@@ -48,19 +48,19 @@ controller_templates:
           required: false
           type: text
           variable: bookstack_route_host
-          default: bookstack.apps.ocp.prod.rhlab
+          default: ""
         - question_name: ADO | Storage class
           question_description: StorageClass for BookStack + MariaDB PVCs
           required: false
           type: text
           variable: bookstack_storage_class
-          default: synology-nfs-csi
+          default: ""
         - question_name: ADO | DB storage class
           question_description: StorageClass for MariaDB PVC (blank uses BookStack storage class)
           required: false
           type: text
           variable: bookstack_db_storage_class
-          default: synology-nfs-csi
+          default: ""
         - question_name: ADO | Purge PVCs on remove
           question_description: Only when state=absent — delete PVCs and data
           required: false

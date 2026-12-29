@@ -19,7 +19,7 @@
         | regex_replace('/+$', '')
       }}
     satellite_oidc_client_id_effective: "{{ satellite_oidc_client_id | default('ado-satellite') }}"
-    satellite_oidc_realm_effective: "{{ satellite_oidc_realm | default(rhbk_realm | default('rhlab')) }}"
+    satellite_oidc_realm_effective: "{{ satellite_oidc_realm | default(rhbk_realm, true) | default('', true) }}"
     satellite_oidc_state_effective: "{{ satellite_oidc_state | default(state | default('present')) }}"
     satellite_oidc_admin_user: "{{ satellite_oidc_admin_user | default(rhbk_admin_user | default('admin'), true) }}"
     satellite_oidc_admin_password: "{{ satellite_oidc_admin_password | default(rhbk_admin_password | default(''), true) }}"

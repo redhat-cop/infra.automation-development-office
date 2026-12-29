@@ -1,4 +1,3 @@
----
 # yamllint disable rule:line-length
 - name: Normalize GitLab OpenShift install facts
   ansible.builtin.set_fact:
@@ -11,13 +10,6 @@
         | regex_replace('^https?://', '')
         | regex_replace('/.*$', '')
         | trim
-      }}
-    gitlab_install_use_custom_tls: >-
-      {{
-        (
-          (gitlab_install_tls_crt | default('') | string | trim | length) > 0
-          and (gitlab_install_tls_key | default('') | string | trim | length) > 0
-        ) | bool
       }}
     gitlab_install_enable_postgresql: >-
       {{ gitlab_install_enable_postgresql | default(false) | bool }}
@@ -39,22 +31,23 @@
 - name: Resolve the GitLab chart version before creating dependencies
   ansible.builtin.import_tasks: resolve-gitlab-chart-version.yml
 
-- name: Create GitLab TLS Secret
-  kubernetes.core.k8s:
-    validate_certs: "{{ gitlab_install_validate_certs }}"
-    definition:
-      apiVersion: v1
-      kind: Secret
-      metadata:
-        name: gitlab-tls-secret
-        namespace: "{{ name_space }}"
-      type: kubernetes.io/tls
-      stringData:
-        tls.crt: "{{ gitlab_install_tls_crt }}"
-        tls.key: "{{ gitlab_install_tls_key }}"
-  when: gitlab_install_use_custom_tls | bool
+- name: Resolve storage, TLS, images, and the installed GitLab CRD
+  ansible.builtin.import_tasks: resolve-gitlab-install-contract.yml
 
-- name: Create GitLab Root Password Secret
+- name: Configure GitLab TLS resources
+  ansible.builtin.import_tasks: configure-gitlab-tls.yml
+
+- name: Look up existing GitLab root password Secret
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: gitlab-root-password-secret
+    namespace: "{{ name_space }}"
+  register: gitlab_install_root_secret
+  failed_when: false
+  no_log: true
+
+- name: Create GitLab Root Password Secret when missing
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
     definition:
@@ -66,6 +59,7 @@
       type: Opaque
       stringData:
         password: "{{ gitlab_install_root_password }}"
+  when: (gitlab_install_root_secret.resources | default([]) | length) == 0
   no_log: true
 
 - name: Install GitLab external dependencies for chart 10.x
@@ -79,199 +73,90 @@
     - gitlab_install_database_provision | default(true) | bool
     - not (gitlab_install_enable_postgresql | bool)
 
-- name: Build GitLab CR base definition
-  ansible.builtin.set_fact:
-    gitlab_install_cr:
-      apiVersion: apps.gitlab.com/v1beta1
-      kind: GitLab
-      metadata:
-        name: gitlab
-        namespace: "{{ name_space }}"
-      spec:
-        chart:
-          version: "{{ gitlab_install_chart_version }}"
-        certmanager:
-          install: false
-        gitlab:
-          rootPassword:
-            valueFrom:
-              secretKeyRef:
-                name: gitlab-root-password-secret
-                key: password
-        router:
-          hostname: "{{ gitlab_install_hostname }}"
-        persistence:
-          enabled: true
-          storage:
-            size: "{{ gitlab_install_storage_size | default('20Gi') }}"
-
-- name: Add storage class to GitLab CR when set
+- name: Build the GitLab custom resource from chart values
   ansible.builtin.set_fact:
     gitlab_install_cr: >-
       {{
-        gitlab_install_cr
-        | combine(
-          {
-            'spec': {
-              'persistence': {
-                'storage': {
-                  'class': gitlab_install_storage_class
-                }
-              }
-            }
-          },
-          recursive=True
-        )
+        {
+          'hostname': gitlab_install_hostname,
+          'chart_version': gitlab_install_chart_version,
+          'namespace': name_space,
+          'storage_class': gitlab_install_storage_class | default(''),
+          'storage_size': gitlab_install_storage_size | default('50Gi'),
+          'tls_mode': gitlab_install_tls_mode | default('edge'),
+          'tls_secret_name': gitlab_install_tls_secret_effective | default(''),
+          'crd_spec_fields': gitlab_install_crd_spec_fields | default(['chart']),
+          'postgres_host': (
+            gitlab_install_postgres_host
+            if (gitlab_install_postgres_host | default('') | length) > 0
+            else ('gitlab-postgresql' if (gitlab_install_database_provision | default(true) | bool) else '')
+          ),
+          'postgres_user': gitlab_install_admin_user | default('gitlab'),
+          'redis_host': (
+            gitlab_install_redis_host
+            if (gitlab_install_redis_host | default('') | length) > 0
+            else ('gitlab-redis' if (gitlab_install_redis_provision | default(true) | bool) else '')
+          ),
+          'redis_secret': 'gitlab-redis-secret' if (gitlab_install_redis_provision | default(true) | bool) else '',
+          'replicas': gitlab_install_replicas | default(1)
+        }
+        | infra.automation_development_office.gitlab_build_cr
       }}
-  when: (gitlab_install_storage_class | default('') | string | trim | length) > 0
+  changed_when: false
 
-- name: Add custom TLS secret to GitLab router
+- name: Validate GitLab chart values for Helm compatibility
   ansible.builtin.set_fact:
-    gitlab_install_cr: >-
+    gitlab_install_chart_values_check: >-
       {{
-        gitlab_install_cr
-        | combine(
-          {'spec': {'router': {'tls': {'secretName': 'gitlab-tls-secret'}}}},
-          recursive=True
-        )
+        gitlab_install_cr.spec.chart['values']
+        | infra.automation_development_office.gitlab_validate_chart_values(gitlab_install_chart_version)
       }}
-  when: gitlab_install_use_custom_tls | bool
+  changed_when: false
 
-- name: Add chart 10.x external dependency values
-  ansible.builtin.set_fact:
-    gitlab_install_cr: >-
-      {{
-        gitlab_install_cr
-        | combine(
-          {
-            'spec': {
-              'chart': {
-                'values': {
-                  'global': {
-                    'psql': {
-                      'host': gitlab_install_postgres_host | default('gitlab-postgresql', true),
-                      'port': 5432,
-                      'database': 'gitlabhq_production',
-                      'username': gitlab_install_admin_user | default('gitlab'),
-                      'password': {
-                        'secret': 'gitlab-db-secret',
-                        'key': 'POSTGRES_PASSWORD'
-                      }
-                    },
-                    'redis': {
-                      'host': gitlab_install_redis_host | default('gitlab-redis'),
-                      'port': 6379
-                    },
-                    'appConfig': {
-                      'object_store': {
-                        'enabled': true,
-                        'connection': {
-                          'secret': 'gitlab-object-storage',
-                          'key': 'connection'
-                        }
-                      }
-                    },
-                    'registry': {
-                      'bucket': gitlab_install_registry_bucket
-                    }
-                  },
-                  'registry': {
-                    'storage': {
-                      'secret': gitlab_install_registry_storage_secret,
-                      'key': 'config'
-                    }
-                  },
-                  'postgresql': {'install': false},
-                  'redis': {'install': false},
-                  'minio': {'enabled': false}
-                }
-              }
-            }
-          },
-          recursive=True
-        )
-      }}
-  when: gitlab_install_chart_version is version('10.0.0', '>=')
+- name: Fail when generated GitLab chart values are incomplete
+  ansible.builtin.fail:
+    msg: >-
+      Generated GitLab chart values are not compatible with chart
+      {{ gitlab_install_chart_version }}:
+      {{ gitlab_install_chart_values_check.errors | join(' ') }}
+  when: not (gitlab_install_chart_values_check.ok | bool)
 
-- name: Add bundled PostgreSQL to GitLab CR for chart 9.x
-  ansible.builtin.set_fact:
-    gitlab_install_cr: >-
-      {{
-        gitlab_install_cr
-        | combine(
-          {
-            'spec': {
-              'postgresql': {
-                'enabled': gitlab_install_enable_postgresql | bool,
-                'database': 'gitlabhq_production'
-              }
-            }
-          },
-          recursive=True
-        )
-      }}
-  when: gitlab_install_chart_version is version('10.0.0', '<')
+- name: Dry-run the generated GitLab custom resource
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs?dryRun=All"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+      Content-Type: application/json
+    body_format: json
+    body: "{{ gitlab_install_cr }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 201, 409]
+    return_content: true
+  register: gitlab_install_cr_dry_run
+  failed_when: false
+  no_log: true
+  when: (gitlab_install_existing_gitlab.status | default(0) | int) != 200
 
-- name: Point GitLab CR at external Postgres when chart Postgres disabled (9.x)
-  ansible.builtin.set_fact:
-    gitlab_install_cr: >-
+- name: Fail when GitLab admission rejects the generated custom resource
+  ansible.builtin.fail:
+    msg: >-
+      GitLab admission rejected the generated custom resource
+      (HTTP {{ gitlab_install_cr_dry_run.status | default('unknown') }}):
       {{
-        gitlab_install_cr
-        | combine(
-          {
-            'spec': {
-              'postgresql': {
-                'enabled': false,
-                'host': gitlab_install_postgres_host | default('gitlab-postgresql', true),
-                'username': {
-                  'valueFrom': {
-                    'secretKeyRef': {
-                      'name': 'gitlab-db-secret',
-                      'key': 'POSTGRES_USER'
-                    }
-                  }
-                },
-                'password': {
-                  'valueFrom': {
-                    'secretKeyRef': {
-                      'name': 'gitlab-db-secret',
-                      'key': 'POSTGRES_PASSWORD'
-                    }
-                  }
-                },
-                'database': 'gitlabhq_production'
-              }
-            }
-          },
-          recursive=True
-        )
+        gitlab_install_cr_dry_run.json.message
+        | default(gitlab_install_cr_dry_run.msg)
+        | default('Check the GitLab Operator admission webhook, then rerun.')
       }}
   when:
-    - gitlab_install_chart_version is version('10.0.0', '<')
-    - not (gitlab_install_enable_postgresql | bool)
+    - (gitlab_install_existing_gitlab.status | default(0) | int) != 200
+    - gitlab_install_cr_dry_run.status | default(0) | int not in [200, 201, 409]
 
 - name: Deploy GitLab Custom Resource (Operator/Helm)
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
     definition: "{{ gitlab_install_cr }}"
+    apply: true
 
-- name: Ensure OpenShift Route for GitLab webservice (edge TLS)
-  kubernetes.core.k8s:
-    validate_certs: "{{ gitlab_install_validate_certs }}"
-    definition:
-      apiVersion: route.openshift.io/v1
-      kind: Route
-      metadata:
-        name: "{{ gitlab_install_route_name | default('gitlab') }}"
-        namespace: "{{ name_space }}"
-      spec:
-        host: "{{ gitlab_install_hostname }}"
-        to:
-          kind: Service
-          name: "{{ gitlab_install_route_service | default('gitlab-webservice-default') }}"
-        port:
-          targetPort: "{{ gitlab_install_route_target_port | default('http-webservice') }}"
-        tls:
-          termination: edge
-          insecureEdgeTerminationPolicy: Redirect
-  when: gitlab_install_create_route | default(true) | bool
+- name: Wait for GitLab and verify Route TLS
+  ansible.builtin.import_tasks: wait-gitlab-ready.yml

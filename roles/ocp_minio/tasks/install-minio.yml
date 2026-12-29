@@ -52,8 +52,7 @@
           ],
           'fallback_realms': [
             rhbk_realm | default('', true),
-            ocp_rhbk_realm | default('', true),
-            'rhlab'
+            ocp_rhbk_realm | default('', true)
           ]
         } | to_json
       }}

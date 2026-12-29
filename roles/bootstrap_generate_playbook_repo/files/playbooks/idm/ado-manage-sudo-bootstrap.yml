@@ -2,12 +2,29 @@
 - name: ADO | Playbook to configure Intial IPA server
   hosts: ipaserver
   vars_files: null
-  pre_tasks: null
+  pre_tasks:
+    - name: ADO | Load generated IdM vars when present
+      ansible.builtin.include_vars: "{{ item }}"
+      loop:
+        - "{{ playbook_dir }}/../../group_vars/all/{{ env | default('prod') }}/vars_idm.yml"
+        - "{{ playbook_dir }}/../../group_vars/all/{{ env | default('prod') }}/vault_idm.yml"
+      failed_when: false
+      no_log: true
   tasks:
+    - name: ADO | Require the IdM admin password
+      ansible.builtin.assert:
+        that:
+          - (ipa_pass | default(vault_idm_admin_password, true) | default('', true) | length) > 0
+        fail_msg: >-
+          Set vault_idm_admin_password in group_vars/all/<env>/vault_idm.yml
+          or pass ipa_pass. This playbook does not ship a default password.
+      no_log: true
     - name: ADO | Configure sudo command /usr/bin/su in IPA
       community.general.ipa_sudocmd:
         name: ADO | /usr/bin/su
         description: Allow to run su via sudo
-        ipa_host: idm.server.lab
-        ipa_user: admin
-        ipa_pass: ""
+        # This play runs on the IdM server, so the inventory host is the fallback.
+        ipa_host: "{{ ipa_host | default(idm_hostname, true) | default(inventory_hostname, true) }}"
+        ipa_user: "{{ ipa_user | default('admin') }}"
+        ipa_pass: "{{ ipa_pass | default(vault_idm_admin_password, true) }}"
+      no_log: true

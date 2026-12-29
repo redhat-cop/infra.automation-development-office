@@ -27,7 +27,8 @@ ORG_RE = re.compile(
 )
 IPV4_RE = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
 FQDN_RE = re.compile(
-    r"([a-zA-Z0-9-]+\.)+(lab|local|internal|corp|com|gov|net|org)\b",
+    # Skip names under the reserved .example TLD, such as host.internal.example.
+    r"([a-zA-Z0-9-]+\.)+(lab|local|internal|corp|com|gov|net|org)\b(?!\.example\b)",
 )
 PRIVATE_IP_RE = re.compile(
     r"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[0-1])\.|127\.)",

@@ -24,7 +24,7 @@ keycloak_login_events_admin_password: >-
     | default(ocp_rhbk_admin_password | default(''), true)
   }}
 keycloak_login_events_realms: >-
-  {{ rhbk_realm | default(ocp_rhbk_realm | default('rhlab'), true) }}
+  {{ rhbk_realm | default(ocp_rhbk_realm, true) | default('', true) }}
 keycloak_login_events_token_realm: master
 keycloak_login_events_poll_seconds: 60
 keycloak_login_events_enable_realm_store: true

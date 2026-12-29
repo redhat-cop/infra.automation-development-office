@@ -268,7 +268,7 @@ def test_rhbk_overlay_install_plus_realm_requires_admin_not_db(tmp_path) -> None
     missing = run_overlay(
         tmp_path,
         "rhbk",
-        {"hostname": "keycloak.example", "realm": "rhlab"},
+        {"hostname": "keycloak.example", "realm": "samplerealm"},
         options=["install", "realm"],
     )[0]
     assert missing.returncode != 0
@@ -279,7 +279,7 @@ def test_rhbk_overlay_install_plus_realm_requires_admin_not_db(tmp_path) -> None
         "rhbk",
         {
             "hostname": "keycloak.example",
-            "realm": "rhlab",
+            "realm": "samplerealm",
             "admin_password": "Chosen-admin-1",
         },
         options=["install", "realm"],
@@ -296,7 +296,7 @@ def test_rhbk_overlay_realm_only_skips_db_password(tmp_path) -> None:
         "rhbk",
         {
             "hostname": "keycloak.example",
-            "realm": "rhlab",
+            "realm": "samplerealm",
             "admin_password": "Chosen-admin-1",
         },
         options=["realm"],

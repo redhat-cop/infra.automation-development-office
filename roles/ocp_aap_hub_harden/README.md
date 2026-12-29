@@ -25,7 +25,7 @@ Automation Development Office
 |----------|-------------|
 | `ocp_aap_hub_harden_namespace` | Namespace containing AAP CRs. Empty discovers the first `AnsibleAutomationPlatform`. |
 | `ocp_aap_hub_harden_aap_name` | `AnsibleAutomationPlatform` CR name. Empty discovers it. |
-| `ocp_aap_hub_harden_automationhub_name` | `AutomationHub` CR name. Empty discovers it (`aap-hub`, `aap-chad-hub`, …). |
+| `ocp_aap_hub_harden_automationhub_name` | `AutomationHub` CR name. Empty discovers it (for example `aap-hub`). |
 | `ocp_aap_hub_harden_separate_database` | Create dedicated Postgres and migrate when Hub is not already on the dedicated secret. Default `true`. |
 | `ocp_aap_hub_harden_sts_name` | Dedicated Postgres StatefulSet/service name. Default `aap-hub-dedicated-postgres`. |
 | `ocp_aap_hub_harden_pvc_name` | Dedicated Postgres PVC name. Default `aap-hub-dedicated-postgres-data`. |

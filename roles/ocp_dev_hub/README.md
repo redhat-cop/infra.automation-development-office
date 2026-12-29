@@ -21,9 +21,9 @@ integration, and Keycloak OIDC settings.
 | Variable | Description | Required | Default |
 | --- | --- | --- | --- |
 | `state` | `present` to install or `absent` to remove RHDH. | ❌ | `present` |
-| `dev_hub_instance_name` | Backstage / RHDH instance name. | ❌ | `chad-lab` |
+| `dev_hub_instance_name` | Backstage / RHDH instance name. | ❌ | `devhub` |
 | `dev_hub_hostname` | Route hostname for Developer Hub. | ✅ | `""` |
-| `dev_hub_keycloak_realm` | Keycloak realm for OIDC. | ❌ | `rhlab` |
+| `dev_hub_keycloak_realm` | Keycloak realm for OIDC. | ❌ | `""` |
 | `dev_hub_keycloak_client_id` | Keycloak OIDC client ID. | ❌ | `rhdh` |
 | `dev_hub_backend_secret` | Backstage backend secret. When empty the role reuses the value already stored in the `rhdh-secrets` Secret, or generates one on first install. | ❌ | `""` |
 | `dev_hub_oidc_client_secret` | Keycloak OIDC client secret. | ❌ | `""` |

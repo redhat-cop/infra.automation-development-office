@@ -108,8 +108,8 @@ Define the Capsule installation configuration in your playbook or inventory usin
     capsule_install_admin_password: "{{ vault_capsule_admin_password }}"
     capsule_install_dns_device: ens192
     capsule_install_dns_servers:
-      - 10.0.0.10
-      - 10.0.0.11
+      - 192.0.2.10
+      - 192.0.2.11
     capsule_install_dns_search:
       - example.com
     capsule_install_certs:

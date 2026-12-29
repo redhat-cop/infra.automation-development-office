@@ -52,7 +52,7 @@ MARKERS = (ZONE, "10.77.")
 GATEWAY = "10.77.0.1"
 DNS = ["10.77.0.53", "10.77.0.54"]
 API_HOST = f"https://api.ocp.{ZONE}:6443"
-GIT_URL = f"https://git.apps.{ZONE}/redhat-lab/bootstrap-sample.git"
+GIT_URL = f"https://git.apps.{ZONE}/example-org/bootstrap.git"
 SATELLITE = f"satellite.{ZONE}"
 
 CONVERGE = """---

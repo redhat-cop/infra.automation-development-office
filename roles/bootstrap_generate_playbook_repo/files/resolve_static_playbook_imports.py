@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """Resolve static Ansible import/include targets for generated playbook seeds.
 
 Ansible loads ``import_playbook`` / ``import_tasks`` / ``include_tasks`` at

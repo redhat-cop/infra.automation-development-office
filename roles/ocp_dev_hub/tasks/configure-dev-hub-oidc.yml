@@ -1,7 +1,7 @@
 ---
 - name: Resolve Developer Hub hostnames and URLs for OIDC
   ansible.builtin.set_fact:
-    ocp_dev_hub_instance: "{{ dev_hub_instance_name | default('chad-lab') }}"
+    ocp_dev_hub_instance: "{{ dev_hub_instance_name | default('devhub') }}"
     ocp_dev_hub_base_url: "https://{{ dev_hub_hostname }}"
     ocp_dev_hub_keycloak_host: >-
       {{
@@ -14,7 +14,15 @@
 - name: Resolve Developer Hub Keycloak issuer
   ansible.builtin.set_fact:
     ocp_dev_hub_keycloak_issuer: >-
-      https://{{ ocp_dev_hub_keycloak_host }}/realms/{{ dev_hub_keycloak_realm | default(rhbk_realm | default('rhlab')) }}
+      https://{{ ocp_dev_hub_keycloak_host }}/realms/{{ dev_hub_keycloak_realm | default(rhbk_realm, true) | default('', true) }}
+
+- name: Require a Keycloak realm for Dev Hub OIDC
+  ansible.builtin.assert:
+    that:
+      - (dev_hub_keycloak_realm | default(rhbk_realm, true) | default('', true) | length) > 0
+    fail_msg: >-
+      Dev Hub OIDC needs a Keycloak realm. Set dev_hub_keycloak_realm
+      (component_config.dev_hub.keycloak_realm in preflight) or rhbk_realm.
 
 - name: Fetch Keycloak client secret for Dev Hub when vault secret empty
   ansible.builtin.include_role:

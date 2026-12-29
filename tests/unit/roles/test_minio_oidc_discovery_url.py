@@ -31,11 +31,11 @@ class TestMinioOidcDiscoveryUrl(unittest.TestCase):
     def test_empty_config_url_falls_back_to_issuer(self):
         url = mod.resolve_discovery_url(
             config_url="",
-            issuer="https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev",
+            issuer="https://keycloak.apps.cluster.example.test/realms/Dev",
         )
         self.assertEqual(
             url,
-            "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+            "https://keycloak.apps.cluster.example.test/realms/Dev"
             "/.well-known/openid-configuration",
         )
 
@@ -43,12 +43,12 @@ class TestMinioOidcDiscoveryUrl(unittest.TestCase):
         url = mod.resolve_discovery_url(
             config_url="",
             issuer="",
-            hostname="keycloak.apps.ocp-dev.dev.rhlab",
+            hostname="keycloak.apps.cluster.example.test",
             realm="Dev",
         )
         self.assertEqual(
             url,
-            "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+            "https://keycloak.apps.cluster.example.test/realms/Dev"
             "/.well-known/openid-configuration",
         )
 
@@ -102,7 +102,7 @@ class TestMinioOidcDiscoveryUrl(unittest.TestCase):
                 {
                     "config_url": "",
                     "issuer": "",
-                    "hostname": "keycloak.apps.ocp-dev.dev.rhlab",
+                    "hostname": "keycloak.apps.cluster.example.test",
                     "realm": "Dev",
                 },
                 handle,
@@ -118,7 +118,7 @@ class TestMinioOidcDiscoveryUrl(unittest.TestCase):
         payload = json.loads(completed.stdout)
         self.assertEqual(
             payload["discovery_url"],
-            "https://keycloak.apps.ocp-dev.dev.rhlab/realms/Dev"
+            "https://keycloak.apps.cluster.example.test/realms/Dev"
             "/.well-known/openid-configuration",
         )
 

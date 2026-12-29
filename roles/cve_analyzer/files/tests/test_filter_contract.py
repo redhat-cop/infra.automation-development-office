@@ -54,7 +54,7 @@ def _row(**kw):
 
 ROWS = [
     _row(
-        namespace="chad-devspaces",
+        namespace="team-devspaces",
         image="registry.redhat.io/devspaces/udi-rhel9:latest",
         repository="registry.redhat.io/devspaces/udi-rhel9",
         cve="CVE-2024-1",
@@ -65,7 +65,7 @@ ROWS = [
         redhat_source=True,
     ),
     _row(
-        namespace="chad-devspaces",
+        namespace="team-devspaces",
         image="registry.redhat.io/devspaces/udi-rhel9:latest",
         repository="registry.redhat.io/devspaces/udi-rhel9",
         cve="CVE-2024-2",
@@ -435,7 +435,7 @@ class FilterContractTest(unittest.TestCase):
 
     def test_simple_view_namespace_slice(self):
         rows = self.analysis["simple_view"]
-        ns_rows = [r for r in rows if r["Namespace"] == "chad-devspaces"]
+        ns_rows = [r for r in rows if r["Namespace"] == "team-devspaces"]
         self.assertTrue(ns_rows)
         other = [r for r in rows if r["Namespace"] == "admin-devspaces"]
         # nginx is Moderate-only → excluded from simple view

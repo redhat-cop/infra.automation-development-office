@@ -17,6 +17,8 @@ Automation Development Office
 | Variable | Description |
 |----------|-------------|
 | `install_postfix_state` | Desired state used by role tasks when supported. |
+| `install_postfix_myorigin` | Postfix `myorigin`. Defaults to the domain of `smtp_user`. |
+| `install_postfix_myhostname` | Postfix `myhostname`. Defaults to `relay.<install_postfix_myorigin>`. |
 
 ## 🚀 Role Usage
 

@@ -76,7 +76,7 @@
     gitlab_install_pg_password: >-
       {{
         gitlab_install_postgres_password
-        | default(gitlab_install_admin_password | default(''))
+        | default('')
       }}
   when: >-
     gitlab_install_pg_password is not defined
@@ -385,13 +385,10 @@
       ansible.builtin.fail:
         msg: >-
           GitLab PostgreSQL pod did not become Ready in {{ name_space }}.
-          Pod status: {{
-            (
-              gitlab_install_postgres_pods.resources
-              | default([])
-              | map(attribute='status')
-              | list
-            ) | to_nice_json
+          {{
+            gitlab_install_postgres_pods.resources
+            | default([])
+            | infra.automation_development_office.gitlab_sanitize_pod_status
           }}
           If the PVC still has leftover data from a prior CrashLoop, re-run with
           -e gitlab_install_postgres_reset_data=true (deletes Deployment+PVC) or

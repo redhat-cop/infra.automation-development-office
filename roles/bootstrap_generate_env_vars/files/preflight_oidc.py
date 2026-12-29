@@ -24,7 +24,7 @@ Two OpenShift OIDC modes (``openshift.oauth_rhbk``):
 Neither mode creates or changes a Keycloak client. The ``ocp_oidc_auth`` role only
 reads the client secret; the client must already exist in the realm. Client-only
 and other existing-Keycloak RHBK operations still require
-``component_config.rhbk.realm``; overlay does not invent ``Dev`` or ``rhlab``.
+``component_config.rhbk.realm``; overlay does not invent a realm name.
 
 Rows in ``component_config.rhbk.clients`` may set ``create_client`` (default yes
 when omitted). Only managed rows are copied into generated ``rhbk_clients`` for
@@ -39,7 +39,7 @@ when omitted). Only managed rows are copied into generated ``rhbk_clients`` for
   (``grafana.oidc.enabled: false``): the row stays in the preflight list and
   is not deleted, but it is omitted from ``rhbk_clients``. When Grafana OIDC
   is on and RHBK is in the run, the issuer is inherited from the same RHBK
-  hostname/realm as Client/OAuth. Overlay does not invent ``Dev`` or ``rhlab``.
+  hostname/realm as Client/OAuth. Overlay does not invent a realm name.
 
 ``create_client: false`` means ADO must not mutate that Keycloak client at all,
 including mappers. Application OIDC configuration is independent of that flag.
@@ -1319,8 +1319,8 @@ def ensure_minio_oidc_discovery_url(issuer_or_discovery):
 
 def build_minio_oidc_issuer_url(hostname, realm):
     host = normalize_host(hostname)
-    realm_name = text(realm) or "rhlab"
-    if not host:
+    realm_name = text(realm)
+    if not host or not realm_name:
         return ""
     return f"https://{host}/realms/{realm_name}"
 
@@ -1432,7 +1432,7 @@ def resolve_minio_keycloak_settings(preflight, selected, rhbk_vars=None):
         verify, verify_valid, verify_explicit = parse_verify_ssl(verify_raw)
 
     hostname = own_host or inherited_host
-    realm = own_realm or inherited_realm or "rhlab"
+    realm = own_realm or inherited_realm
     explicit_discovery, explicit_issuer = _minio_cfg_discovery_inputs(cfg)
     if explicit_discovery:
         discovery_url = ensure_minio_oidc_discovery_url(explicit_discovery)

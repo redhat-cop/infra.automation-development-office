@@ -8,7 +8,7 @@
 #   topology: Layer2 | Layer3 | Localnet
 #   namespaces: [list of target namespaces for namespace-scoped resources]
 #   namespace_selector: {matchLabels: {}}  (for ClusterUserDefinedNetwork)
-#   subnets: [{cidr: "10.0.0.0/24", host_subnet: 0}]
+#   subnets: [{cidr: "192.0.2.0/24", host_subnet: 0}]
 #   ipam: {lifecycle: Persistent}
 #   physical_network: null | physical network name for Localnet
 #   join_subnets: []  (Layer3 join subnets)

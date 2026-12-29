@@ -45,7 +45,7 @@ APP_ROUTE_PREFIXES = {
     "grafana": "grafana",
     "zabbix": "zabbix",
     "rhbk": "keycloak",
-    "gitlab": "gitlab-git",
+    "gitlab": "gitlab",
     "bookstack": "bookstack",
     "netbox": "netbox-netbox",
     "quay": "quay",
@@ -79,9 +79,9 @@ def _derived_hosts_for_component(data, component, apps):
                 ((data.get("component_config") or {}).get("dev_hub") or {}).get(
                     "instance_name"
                 )
-                or "chad-lab"
+                or "devhub"
             ).strip()
-            or "chad-lab"
+            or "devhub"
         )
         out["hostname"] = f"backstage-{instance}-rhdh.{domain}"
         return out
@@ -257,6 +257,7 @@ def is_secret_key(key):
             "password",
             "token",
             "api_key",
+            "access_key",
             "secret",
             "vault",
             "credential",
@@ -484,19 +485,6 @@ def purge_standalone_install_vars(vars_data, component):
             cfg_block.pop(key, None)
 
 
-def openshift_cluster_hint(preflight):
-    openshift = preflight.get("openshift") or {}
-    return " ".join(
-        str(openshift.get(key) or "").strip()
-        for key in ("apps_domain", "api_host", "cluster_url")
-    ).lower()
-
-
-def is_dev_openshift_cluster(preflight):
-    hint = openshift_cluster_hint(preflight)
-    return "ocp-dev" in hint or ".dev.rhlab" in hint
-
-
 def effective_storage_class(preflight, storage_value):
     """Return the StorageClass the user set in preflight (trimmed).
 
@@ -536,7 +524,7 @@ def rhbk_oidc_issuer_url(preflight, vars_data=None):
 
     Prefers the preflight RHBK hostname/realm so leftover ``ocp_rhbk_*`` from an
     earlier generate cannot point Grafana (or other app OIDC) at a different
-    Keycloak. Does not invent ``Dev``, ``Prod``, or ``rhlab`` when realm is blank.
+    Keycloak. Does not invent a realm name when realm is blank.
     """
     vars_data = vars_data or {}
     rhbk_cfg = (preflight.get("component_config") or {}).get("rhbk") or {}
@@ -2091,6 +2079,13 @@ def merge_component(component, cfg):
                     vars_data_changed,
                 ):
                     vars_data_changed = True
+            storage_size = first_present(
+                public_values.get("storage_size"),
+                public_values.get("gitlab_storage_size"),
+            )
+            if storage_size:
+                vars_data["gitlab_install_storage_size"] = str(storage_size)
+                vars_data_changed = True
             chart_requested = str(public_values.get("chart_version") or "").strip()
             if not chart_requested or chart_requested.lower() in ("auto", "detect", "latest"):
                 chart_requested = "auto"
@@ -2276,6 +2271,103 @@ def merge_component(component, cfg):
                         str(pg_password)
                     )
                     vault_data_changed = True
+                gitlab_plain = {
+                    "tls_mode": "gitlab_install_tls_mode",
+                    "tls_secret_name": "gitlab_install_tls_secret_name",
+                    "tls_issuer_name": "gitlab_install_tls_issuer_name",
+                    "tls_issuer_kind": "gitlab_install_tls_issuer_kind",
+                    "object_storage_mode": "gitlab_install_object_storage_mode",
+                    "object_storage_endpoint": "gitlab_install_object_storage_endpoint",
+                    "object_storage_region": "gitlab_install_object_storage_region",
+                    "object_storage_image": "gitlab_install_object_storage_image",
+                    "object_storage_storage_size": "gitlab_install_object_storage_storage_size",
+                    "object_storage_storage_class": "gitlab_install_object_storage_storage_class",
+                    "redis_host": "gitlab_install_redis_host",
+                    "redis_image": "gitlab_install_redis_image",
+                    "redis_storage_size": "gitlab_install_redis_storage_size",
+                    "redis_storage_class": "gitlab_install_redis_storage_class",
+                    "postgres_image": "gitlab_install_postgres_image",
+                    "bucket_job_image": "gitlab_install_bucket_job_image",
+                }
+                for public_key, var_name in gitlab_plain.items():
+                    value = first_present(public_values.get(public_key))
+                    if value is not None and str(value).strip():
+                        vars_data[var_name] = str(value).strip()
+                        vars_data["components_env"]["gitlab"][var_name] = vars_data[var_name]
+                        vars_data_changed = True
+                if public_values.get("replicas") not in (None, ""):
+                    vars_data["gitlab_install_replicas"] = int(public_values.get("replicas"))
+                    vars_data_changed = True
+                if public_values.get("object_storage_port") not in (None, ""):
+                    vars_data["gitlab_install_object_storage_port"] = int(
+                        public_values.get("object_storage_port")
+                    )
+                    vars_data_changed = True
+                vars_data["gitlab_install_redis_provision"] = as_bool(
+                    public_values.get("redis_provision"), True
+                )
+                vars_data["gitlab_install_object_storage_tls"] = as_bool(
+                    public_values.get("object_storage_tls"), False
+                )
+                vars_data["gitlab_install_object_storage_create_buckets"] = as_bool(
+                    public_values.get("object_storage_create_buckets"), False
+                )
+                vars_data["gitlab_install_recover_stuck_pods"] = as_bool(
+                    public_values.get("recover_stuck_pods"), False
+                )
+                connectivity = str(
+                    preflight.get("connectivity")
+                    or preflight.get("deployment_mode")
+                    or ""
+                ).strip().lower()
+                vars_data["gitlab_install_disconnected"] = connectivity in {
+                    "disconnected",
+                    "air-gapped",
+                    "airgapped",
+                }
+                vars_data_changed = True
+                object_secret = first_present(
+                    secret_values.get("object_storage_secret_key"),
+                    secret_values.get("object_storage_access_key"),
+                )
+                object_access = first_present(
+                    secret_values.get("object_storage_access_key"),
+                    public_values.get("object_storage_access_key"),
+                )
+                if object_access:
+                    vars_data["gitlab_install_object_storage_access_key"] = vault_ref(
+                        "vault_gitlab_object_storage_access_key"
+                    )
+                    vault_data["vault_gitlab_object_storage_access_key"] = QuotedString(
+                        str(object_access)
+                    )
+                    vault_data_changed = True
+                if secret_values.get("object_storage_secret_key"):
+                    vars_data["gitlab_install_object_storage_secret_key"] = vault_ref(
+                        "vault_gitlab_object_storage_secret_key"
+                    )
+                    vault_data["vault_gitlab_object_storage_secret_key"] = QuotedString(
+                        str(secret_values.get("object_storage_secret_key"))
+                    )
+                    vault_data_changed = True
+                redis_password = first_present(secret_values.get("redis_password"))
+                if redis_password:
+                    vars_data["gitlab_install_redis_password"] = vault_ref(
+                        "vault_gitlab_redis_password"
+                    )
+                    vault_data["vault_gitlab_redis_password"] = QuotedString(str(redis_password))
+                    vault_data_changed = True
+                tls_crt = first_present(secret_values.get("tls_crt"), public_values.get("tls_crt"))
+                tls_key = first_present(secret_values.get("tls_key"))
+                if tls_crt:
+                    vars_data["gitlab_install_tls_crt"] = vault_ref("vault_gitlab_tls_crt")
+                    vault_data["vault_gitlab_tls_crt"] = QuotedString(str(tls_crt))
+                    vault_data_changed = True
+                if tls_key:
+                    vars_data["gitlab_install_tls_key"] = vault_ref("vault_gitlab_tls_key")
+                    vault_data["vault_gitlab_tls_key"] = QuotedString(str(tls_key))
+                    vault_data_changed = True
+                del object_secret
                 purge_standalone_install_vars(vars_data, "gitlab")
                 vars_data_changed = True
 
@@ -2499,7 +2591,6 @@ def merge_component(component, cfg):
                 rhbk_cfg.get("realm"),
                 public_values.get("keycloak_realm"),
                 env_label_suffix(preflight.get("environment")),
-                "rhlab",
             )
             rhbk_host = strip_host(
                 first_present(
@@ -2521,7 +2612,7 @@ def merge_component(component, cfg):
                 )
                 or preflight_oidc.load_default_client_ids().get("dev_hub", "rhdh")
             )
-            dev_instance = first_present(public_values.get("instance_name"), "chad-lab")
+            dev_instance = first_present(public_values.get("instance_name"), "devhub")
             if dev_realm:
                 vars_data["dev_hub_keycloak_realm"] = str(dev_realm)
                 vars_data.setdefault("components_env", {}).setdefault("dev_hub", {})
@@ -2799,7 +2890,6 @@ def merge_component(component, cfg):
                 vars_data.get("ocp_rhbk_realm"),
                 vars_data.get("rhbk_realm"),
                 env_label_suffix(preflight.get("environment")),
-                "rhlab",
             )
             if minio_realm:
                 vars_data["minio_keycloak_realm"] = str(minio_realm)
@@ -3074,9 +3164,8 @@ def merge_component(component, cfg):
                     first_present(
                         _explicit_realm or None,
                         env_suffix if preflight.get("environment") else None,
-                        "rhlab",
                     )
-                    or "rhlab"
+                    or ""
                 )
             vars_data["rhbk_realm"] = _realm
             vars_data["ocp_rhbk_realm"] = _realm
@@ -5500,11 +5589,23 @@ def merge_component(component, cfg):
                 public_values.get("satellite_oidc_client_id"),
                 "ado-satellite",
             )
+            issuer_realm = re.search(
+                r"/realms/([^/?#]+)",
+                str(
+                    first_present(
+                        oidc_cfg.get("issuer"),
+                        public_values.get("oidc_issuer"),
+                        public_values.get("satellite_oidc_issuer"),
+                    )
+                    or ""
+                ),
+            )
             oidc_realm = first_present(
                 oidc_cfg.get("realm"),
                 public_values.get("oidc_realm"),
                 public_values.get("satellite_oidc_realm"),
-                "rhlab",
+                issuer_realm.group(1) if issuer_realm else None,
+                ((preflight.get("component_config") or {}).get("rhbk") or {}).get("realm"),
             )
             oidc_keycloak_url = first_present(
                 oidc_cfg.get("keycloak_url"),
@@ -6365,7 +6466,7 @@ if openshift and "openshift" in selected_components:
             first_present(
                 openshift.get("nfs_storage_class_name"),
                 openshift.get("ocp_nfs_storage_class_name"),
-                "synology-nfs-csi",
+                "nfs-storage",
             )
         )
         vars_data["ocp_nfs_storage_driver_version"] = str(
@@ -6396,7 +6497,7 @@ if openshift and "openshift" in selected_components:
                 "ado-nfs-csi-test",
             )
         )
-        # Dedicated claim name — never default to lab PVC synology-nfs-pvc.
+        # Dedicated claim name — never default to an existing application PVC.
         vars_data["ocp_nfs_storage_test_pvc_name"] = str(
             first_present(
                 openshift.get("nfs_test_pvc_name"),
@@ -6675,9 +6776,8 @@ if "ldap_auth" in openshift_options:
             first_present(
                 ldap_cfg.get("connection_url"),
                 ldap_cfg.get("connectionUrl"),
-                "ldap://idm.server.lab",
             )
-            or "ldap://idm.server.lab"
+            or ""
         ),
         "bindDn": str(
             first_present(
@@ -6699,9 +6799,8 @@ if "ldap_auth" in openshift_options:
             first_present(
                 ldap_cfg.get("users_dn"),
                 ldap_cfg.get("usersDn"),
-                "cn=users,cn=accounts,dc=server,dc=lab",
             )
-            or "cn=users,cn=accounts,dc=server,dc=lab"
+            or ""
         ),
         "authType": "simple",
         "usernameLDAPAttribute": str(
@@ -7025,7 +7124,7 @@ def apply_openshift_oauth_rhbk():
     )
     # Focused / external OAuth owns the Keycloak connection. Write the resolved
     # realm and hostname onto the RHBK keys too, so bootstrap_resolve_component
-    # cannot export the registry default ``rhlab`` over an explicit OAuth realm.
+    # cannot export a registry default realm over an explicit OAuth realm.
     # When RHBK is in this run, leave RHBK's own rhbk_* values alone.
     if not _rhbk_in_run:
         rhbk_vars["ocp_oidc_auth_owns_connection"] = True

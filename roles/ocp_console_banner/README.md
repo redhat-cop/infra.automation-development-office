@@ -34,7 +34,7 @@ Chad Elliott
   gather_facts: false
   vars:
     component: common
-    console_banner_text: Hello! RHLAB OpenShift | Production
+    console_banner_text: Hello! OpenShift | Production
   vars_files:
     - group_vars/all/{{ env }}/infra_config_vars.yml
     - group_vars/all/{{ env }}/vault_{{ component }}.yml

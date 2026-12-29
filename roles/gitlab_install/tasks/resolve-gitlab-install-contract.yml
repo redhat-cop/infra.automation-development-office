@@ -1,0 +1,297 @@
+# yamllint disable rule:line-length
+# Resolve storage, TLS, images, and the installed GitLab CRD before dependencies.
+
+- name: Resolve GitLab API connection for install contract
+  ansible.builtin.set_fact:
+    gitlab_install_api_host: >-
+      {{
+        (
+          host
+          | default(api_host)
+          | default(lookup('ansible.builtin.env', 'K8S_AUTH_HOST'), true)
+          | default('', true)
+        )
+        | string
+        | regex_replace('/$', '')
+      }}
+    gitlab_install_api_token: >-
+      {{
+        token
+        | default(lookup('ansible.builtin.env', 'K8S_AUTH_API_KEY'), true)
+        | default('', true)
+      }}
+  changed_when: false
+  no_log: true
+
+- name: Read the installed GitLab custom resource definition
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apiextensions.k8s.io/v1/customresourcedefinitions/gitlabs.apps.gitlab.com"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_crd
+  failed_when: false
+  no_log: true
+
+- name: Fail when the GitLab CRD cannot be read
+  ansible.builtin.fail:
+    msg: >-
+      Could not read customresourcedefinition gitlabs.apps.gitlab.com.
+      Install the GitLab Operator and wait until its CRD is available, then rerun.
+  when: gitlab_install_crd.status | default(0) | int != 200
+
+- name: Record allowed GitLab CR spec fields
+  ansible.builtin.set_fact:
+    gitlab_install_crd_spec_fields: >-
+      {{ gitlab_install_crd.json | infra.automation_development_office.gitlab_crd_spec_fields }}
+  changed_when: false
+
+- name: Look up the existing GitLab custom resource
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs/gitlab"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_existing_gitlab
+  failed_when: false
+  no_log: true
+
+- name: Record the requested GitLab storage class
+  ansible.builtin.set_fact:
+    gitlab_install_storage_class_requested: "{{ gitlab_install_storage_class | default('') | string | trim }}"
+  changed_when: false
+
+- name: List OpenShift storage classes
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/storage.k8s.io/v1/storageclasses"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200]
+    return_content: true
+  register: gitlab_install_storage_classes
+  failed_when: false
+  no_log: true
+
+- name: Fail when GitLab cannot list StorageClasses
+  ansible.builtin.fail:
+    msg: >-
+      Could not list StorageClasses from the OpenShift API.
+      Discover storage classes in Preflight or set gitlab_install_storage_class.
+  when: gitlab_install_storage_classes.status | default(0) | int != 200
+
+- name: Record listed GitLab storage classes
+  ansible.builtin.set_fact:
+    gitlab_install_storage_class_resources: >-
+      {{ gitlab_install_storage_classes.json['items'] | default([]) }}
+  changed_when: false
+
+- name: Use the cluster default storage class when none was selected
+  ansible.builtin.set_fact:
+    gitlab_install_storage_class: >-
+      {{
+        gitlab_install_storage_class_resources
+        | default([])
+        | infra.automation_development_office.gitlab_default_storage_class
+      }}
+  when: (gitlab_install_storage_class | default('') | string | trim | length) == 0
+  changed_when: false
+
+- name: Preserve the existing GitLab storage class when none was requested
+  ansible.builtin.set_fact:
+    gitlab_install_storage_class: >-
+      {{
+        (
+          gitlab_install_existing_gitlab.json
+          | default({})
+          | infra.automation_development_office.gitlab_existing_cr_facts
+        ).storage_class
+      }}
+  when:
+    - (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+    - (gitlab_install_storage_class_requested | default('') | length) == 0
+    - >-
+        (
+          gitlab_install_existing_gitlab.json
+          | default({})
+          | infra.automation_development_office.gitlab_existing_cr_facts
+        ).storage_class | length > 0
+  changed_when: false
+
+- name: Fail when no storage class is available for GitLab persistent data
+  ansible.builtin.fail:
+    msg: >-
+      GitLab needs a StorageClass for persistent data. Discover storage classes
+      in Preflight or set gitlab_install_storage_class. ADO does not store
+      GitLab repositories, PostgreSQL, Redis, or object storage on emptyDir.
+  when: (gitlab_install_storage_class | default('') | string | trim | length) == 0
+
+- name: Validate the selected storage class for Gitaly
+  ansible.builtin.set_fact:
+    gitlab_install_gitaly_storage_check: >-
+      {{
+        (
+          gitlab_install_storage_class_resources
+          | default([])
+          | selectattr('metadata.name', 'equalto', gitlab_install_storage_class)
+          | list
+          | first
+          | default({'metadata': {'name': gitlab_install_storage_class}})
+        )
+        | infra.automation_development_office.gitlab_storage_suitable('gitaly')
+      }}
+  when: (gitlab_install_storage_class | default('') | string | trim | length) > 0
+  changed_when: false
+
+- name: Fail when the selected storage class is not suitable for Gitaly
+  ansible.builtin.fail:
+    msg: "{{ gitlab_install_gitaly_storage_check.reason }}"
+  when:
+    - gitlab_install_gitaly_storage_check is defined
+    - not (gitlab_install_gitaly_storage_check.ok | bool)
+
+- name: Resolve GitLab TLS mode
+  ansible.builtin.set_fact:
+    gitlab_install_tls_mode: >-
+      {{
+        gitlab_install_tls_mode | default('edge') | string | trim | lower
+      }}
+  changed_when: false
+
+- name: Fail when GitLab TLS mode is unknown
+  ansible.builtin.fail:
+    msg: >-
+      gitlab_install_tls_mode must be edge, cert_manager, existing_secret, or manual.
+  when: gitlab_install_tls_mode not in ['edge', 'cert_manager', 'existing_secret', 'manual']
+
+- name: Look up existing dedicated GitLab object storage
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apps/v1/namespaces/{{ name_space }}/deployments/gitlab-object-storage"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  register: gitlab_install_existing_object_deploy
+  failed_when: false
+  no_log: true
+  when: >-
+    (
+      gitlab_install_chart_version
+      | default('0')
+      | string
+      | infra.automation_development_office.gitlab_chart_major
+      | int
+    ) >= 10
+
+- name: Resolve GitLab object storage mode
+  ansible.builtin.set_fact:
+    gitlab_install_object_storage_resolution: >-
+      {{
+        gitlab_install_object_storage_mode
+        | default('')
+        | infra.automation_development_office.gitlab_infer_object_storage_mode(
+            (gitlab_install_existing_gitlab.status | default(0) | int) == 200,
+            (gitlab_install_existing_object_deploy.status | default(0) | int) == 200
+          )
+      }}
+  when: >-
+    (
+      gitlab_install_chart_version
+      | default('0')
+      | string
+      | infra.automation_development_office.gitlab_chart_major
+      | int
+    ) >= 10
+  changed_when: false
+
+- name: Fail when GitLab object storage mode cannot be resolved
+  ansible.builtin.fail:
+    msg: "{{ gitlab_install_object_storage_resolution.reason }}"
+  when:
+    - gitlab_install_object_storage_resolution is defined
+    - not (gitlab_install_object_storage_resolution.ok | bool)
+
+- name: Use the resolved GitLab object storage mode
+  ansible.builtin.set_fact:
+    gitlab_install_object_storage_mode: "{{ gitlab_install_object_storage_resolution.mode }}"
+  when:
+    - gitlab_install_object_storage_resolution is defined
+    - gitlab_install_object_storage_resolution.ok | bool
+  changed_when: false
+
+- name: Check whether requested GitLab settings require a migration
+  ansible.builtin.set_fact:
+    gitlab_install_migration_conflict: >-
+      {{
+        (gitlab_install_existing_gitlab.json | default({}))
+        | infra.automation_development_office.gitlab_existing_cr_facts
+        | infra.automation_development_office.gitlab_existing_migration_conflict(
+            {
+              'chart_version': gitlab_install_chart_version,
+              'postgres_host': gitlab_install_postgres_host | default(''),
+              'redis_host': gitlab_install_redis_host | default(''),
+              'storage_class': gitlab_install_storage_class | default('')
+            }
+          )
+      }}
+  when: (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+  changed_when: false
+
+- name: Fail when requested GitLab settings require a migration
+  ansible.builtin.fail:
+    msg: "{{ gitlab_install_migration_conflict }}"
+  when:
+    - gitlab_install_migration_conflict is defined
+    - gitlab_install_migration_conflict | length > 0
+
+- name: Report GitLab dependency images
+  ansible.builtin.set_fact:
+    gitlab_install_image_report: >-
+      {{
+        {
+          'postgres': gitlab_install_postgres_image | default('registry.redhat.io/rhel9/postgresql-15:latest'),
+          'redis': gitlab_install_redis_image | default('registry.redhat.io/rhel9/redis-7:latest'),
+          'object_storage': gitlab_install_object_storage_image | default('quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z'),
+          'bucket_job': gitlab_install_bucket_job_image | default('registry.access.redhat.com/ubi9/python-311:1')
+        }
+        | infra.automation_development_office.gitlab_image_report(
+            gitlab_install_disconnected | default(false) | bool
+          )
+      }}
+  when: >-
+    (
+      gitlab_install_chart_version
+      | default('0')
+      | string
+      | infra.automation_development_office.gitlab_chart_major
+      | int
+    ) >= 10
+  changed_when: false
+
+- name: Fail when GitLab dependency images are unpinned or not mirrored
+  ansible.builtin.fail:
+    msg: >-
+      GitLab dependency images are not ready for this install.
+      Unpinned: {{ gitlab_install_image_report.unpinned | default([]) }}.
+      Public: {{ gitlab_install_image_report.public | default([]) }}.
+      {{ gitlab_install_image_report.limitations | default([]) | join(' ') }}
+      Override the image variables with mirrored, version-pinned references.
+  when:
+    - gitlab_install_image_report is defined
+    - not (gitlab_install_image_report.ok | bool)
+
+- name: Report remaining disconnected image limitations
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_image_report.limitations | default([]) }}"
+  when:
+    - gitlab_install_image_report is defined
+    - (gitlab_install_image_report.limitations | default([]) | length) > 0

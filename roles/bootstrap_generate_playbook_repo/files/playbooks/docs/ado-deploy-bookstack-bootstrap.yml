@@ -31,10 +31,12 @@
             bookstack_oidc_issuer
             | default(oidc_issuer | default(''))
             | default(
+                (
                 'https://'
                 ~ (ocp_rhbk_hostname | default(rhbk_hostname | default('keycloak.' ~ (apps_domain | default(app_domain | default('apps.example.com'))))))
                 ~ '/realms/'
-                ~ (ocp_rhbk_realm | default(rhbk_realm | default('rhlab'))),
+                ~ (ocp_rhbk_realm | default(rhbk_realm, true) | default('', true))
+                ) if ((ocp_rhbk_realm | default(rhbk_realm, true) | default('', true)) | length) > 0 else '',
                 true
               )
           }}

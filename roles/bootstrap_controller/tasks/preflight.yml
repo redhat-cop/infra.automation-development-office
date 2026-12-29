@@ -6,7 +6,7 @@
       - vault_controller_hostname | length > 0
     fail_msg: >-
       Missing vault_controller_hostname in aap_vault.yml
-      example: https://aap-aap.apps.ocp.prod.rhlab
+      example: https://aap-aap.apps.example.com
 
 - name: Validate we have either OAuth token OR username/password
   ansible.builtin.assert:

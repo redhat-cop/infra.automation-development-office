@@ -122,7 +122,7 @@ def valid_ipv4(text: str) -> bool:
 
 
 def _ip_sequence(text: str) -> bool:
-    """``10.0.0.1-10.0.0.9``, ``10.0.0.100-200`` or ``10.0.0.1, 10.0.0.2``: a range or list of addresses."""
+    """``192.0.2.1-192.0.2.9``, ``192.0.2.100-200`` or ``192.0.2.1, 192.0.2.2``: a range or list of addresses."""
     parts = [part for part in re.split(r"\s*[-,;]\s*|\s+", text) if part]
     if len(parts) < 2:
         return False

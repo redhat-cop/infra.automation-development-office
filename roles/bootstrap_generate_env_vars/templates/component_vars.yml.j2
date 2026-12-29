@@ -90,7 +90,7 @@ aap_ocp_install_rhn_username: "{{ aap_cfg.rhn_username | default(pre_aap.rhn_use
 components_env:
   aap24:
     projects_persistence: true
-    projects_storage_class: synology-nfs-csi
+    projects_storage_class: ""
     projects_storage_size: 8Gi
     projects_storage_access_mode: ReadWriteMany
     cert_issuer_kind: ClusterIssuer
@@ -103,7 +103,7 @@ components_env:
 {% elif component_name == '389ds' %}
 components_env:
   389ds:
-    storage_class_name: synology-nfs-csi
+    storage_class_name: ""
     expected_replicas: 2
     enable_certificate: false
     dirsrv_cleanup: true
@@ -112,8 +112,8 @@ components_env:
 {% elif component_name == 'gitlab' %}
 components_env:
   gitlab:
-    storage_class: synology-nfs-csi
-    storage: synology-nfs-csi
+    storage_class: ""
+    storage: ""
 
 {% elif component_name == 'cve_analyzer' %}
 {% set cve_cfg =
@@ -185,7 +185,7 @@ components_env:
     operator_channel: "5.20.0"
     operator_starting_csv: ""
     grafana_folder: OpenshiftProd
-    storage: synology-nfs-csi
+    storage: ""
     oidc:
       enabled: true
       client_id: grafana_client
@@ -318,7 +318,7 @@ rhel_sat_reg_activation_key_name: "{{ bootstrap_generate_env_vars_satellite_acti
 rhel_sat_reg_validate_certs: {{ bootstrap_generate_env_vars_satellite_validate_certs | default(false) | bool | lower }}
 rhel_sat_reg_insecure: {{ (not (bootstrap_generate_env_vars_satellite_validate_certs | default(false) | bool)) | bool | lower }}
 satellite_oidc_client_id: "{{ bootstrap_generate_env_vars_satellite_oidc_client_id | default('ado-satellite') }}"
-satellite_oidc_realm: "{{ bootstrap_generate_env_vars_satellite_oidc_realm | default('rhlab') }}"
+satellite_oidc_realm: "{{ bootstrap_generate_env_vars_satellite_oidc_realm | default('') }}"
 satellite_oidc_keycloak_url: "{{ bootstrap_generate_env_vars_satellite_oidc_keycloak_url | default('') }}"
 satellite_oidc_keycloak_hostname: "{{ bootstrap_generate_env_vars_satellite_oidc_keycloak_hostname | default('') }}"
 satellite_oidc_issuer: "{{ bootstrap_generate_env_vars_satellite_oidc_issuer | default('') }}"
@@ -327,7 +327,7 @@ satellite_oidc_server_url: "{{ bootstrap_generate_env_vars_satellite_server_url 
 satellite_oidc_validate_certs: {{ bootstrap_generate_env_vars_satellite_validate_certs | default(false) | bool | lower }}
 satellite_oidc_keycloak_validate_certs: {{ bootstrap_generate_env_vars_satellite_oidc_keycloak_validate_certs | default(false) | bool | lower }}
 rhbk_hostname: "{{ bootstrap_generate_env_vars_satellite_oidc_keycloak_hostname | default('') }}"
-rhbk_realm: "{{ bootstrap_generate_env_vars_satellite_oidc_realm | default('rhlab') }}"
+rhbk_realm: "{{ bootstrap_generate_env_vars_satellite_oidc_realm | default('') }}"
 rhbk_client: "{{ bootstrap_generate_env_vars_satellite_oidc_client_id | default('ado-satellite') }}"
 rhbk_verify_ssl: {{ bootstrap_generate_env_vars_satellite_oidc_keycloak_validate_certs | default(false) | bool | lower }}
 
@@ -356,7 +356,7 @@ components_env:
 {% set minio_ns = quay_cfg.s3_minio_namespace | default(minio_cfg.namespace | default(minio_cfg.name_space | default('minio'))) %}
 components_env:
   quay:
-    storage: synology-nfs-csi
+    storage: ""
     storage_backend: {{ 'minio' if quay_use_minio else 'local' }}
 ocp_quay_storage_backend: {{ 'minio' if quay_use_minio else 'local' }}
 quay_storage_backend: {{ 'minio' if quay_use_minio else 'local' }}
@@ -480,8 +480,8 @@ aws_default_region: {{ aws_config.default_region | default(bootstrap_generate_en
 {% elif component_name == 'rhbk' %}
 components_env:
   rhbk:
-    storage: synology-nfs-csi
-    rhbk_realm: rhlab
+    storage: ""
+    rhbk_realm: ""
     rhbk_enabled: true
     rhbk_no_log: false
     cert_manager: true
@@ -531,26 +531,26 @@ components_env:
         rhbk_description: "Red Hat Developer Hub OIDC"
         rhbk_public_client: false
         rhbk_redirect_uris:
-          - "https://backstage-chad-lab-rhdh.{{ '{{ app_domain }}' }}/api/auth/oidc/handler/frame"
-          - "https://backstage-chad-lab-rhdh.{{ '{{ app_domain }}' }}/*"
+          - "https://backstage-devhub-rhdh.{{ '{{ app_domain }}' }}/api/auth/oidc/handler/frame"
+          - "https://backstage-devhub-rhdh.{{ '{{ app_domain }}' }}/*"
         rhbk_web_origins:
-          - "https://backstage-chad-lab-rhdh.{{ '{{ app_domain }}' }}"
+          - "https://backstage-devhub-rhdh.{{ '{{ app_domain }}' }}"
           - "+"
     openshift_oidc_auth:
       keycloak_client_id: "openshift-prod"
       openshift_oidc_idp_name: "Keycloak"
-      issuer: "https://keycloak.{{ '{{ app_domain }}' }}/realms/rhlab"
+      issuer: ""
       extra_scopes:
         - groups
     ocp_rhbk_hostname: "keycloak.{{ '{{ app_domain }}' }}"
-    ocp_rhbk_realm: rhlab
+    ocp_rhbk_realm: ""
     rhbk_enabled: true
     rhbk_url: "https://keycloak.{{ '{{ app_domain }}' }}"
     keycloak_login_events_exporter_enabled: false
-    keycloak_login_events_realms: rhlab
+    keycloak_login_events_realms: ""
     keycloak_login_events_exporter_namespace: grafana
 keycloak_login_events_exporter_enabled: false
-keycloak_login_events_realms: rhlab
+keycloak_login_events_realms: ""
 rhbk_url: "https://keycloak.{{ '{{ app_domain }}' }}"
 
 {% elif component_name == 'minio' %}
@@ -564,8 +564,8 @@ components_env:
 {% elif component_name == 'dev_hub' %}
 components_env:
   dev_hub:
-    instance_name: chad-lab
-    keycloak_realm: rhlab
+    instance_name: devhub
+    keycloak_realm: ""
     keycloak_client_id: rhdh
     gitlab_host: "gitlab-git.{{ '{{ app_domain }}' }}"
     catalog_url: ""
@@ -574,7 +574,7 @@ components_env:
 zabbix_admin_user: Admin
 components_env:
   zabbix:
-    storage: synology-nfs-csi
+    storage: ""
 
 {% elif component_name == 'bookstack' %}
 components_env:
@@ -630,9 +630,9 @@ rhel_system_roles:
 {% set idm_hostname = idm_cfg.hostname | default(bootstrap_generate_env_vars_idm_hostname | default(''), true) %}
 {% set idm_domain = idm_cfg.domain | default(bootstrap_generate_env_vars_idm_domain | default(''), true) %}
 {% set idm_realm = idm_cfg.realm | default(bootstrap_generate_env_vars_idm_realm | default(idm_domain | upper if idm_domain else ''), true) %}
-{% set idm_ad_domain = idm_cfg.ad_domain | default('ad.lab', true) %}
+{% set idm_ad_domain = idm_cfg.ad_domain | default('', true) %}
 {% set idm_ad_dc_hostname = idm_cfg.ad_dc_hostname | default('', true) %}
-{% set idm_ad_dc_ip = idm_cfg.ad_dc_ip | default('192.168.0.61', true) %}
+{% set idm_ad_dc_ip = idm_cfg.ad_dc_ip | default('', true) %}
 {% set idm_ad_admin = idm_cfg.ad_admin | default('Administrator', true) %}
 components_env:
   idm:

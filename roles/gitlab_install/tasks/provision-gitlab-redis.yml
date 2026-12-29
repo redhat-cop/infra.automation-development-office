@@ -1,0 +1,218 @@
+# yamllint disable rule:line-length
+# Dedicated Redis for GitLab chart 10. Password lives in gitlab-redis-secret.
+
+- name: GitLab Redis | Resolve storage
+  ansible.builtin.set_fact:
+    gitlab_install_redis_pvc_class: >-
+      {{
+        gitlab_install_redis_storage_class
+        | default(gitlab_install_storage_class, true)
+        | default('')
+      }}
+    gitlab_install_redis_pvc_size: "{{ gitlab_install_redis_storage_size | default('8Gi') }}"
+
+- name: GitLab Redis | Require storage class
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_redis_pvc_class | string | trim | length > 0
+    fail_msg: GitLab Redis needs a StorageClass. Redis data is not stored on emptyDir.
+
+- name: GitLab Redis | Lookup existing password Secret
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: gitlab-redis-secret
+    namespace: "{{ name_space }}"
+  register: gitlab_install_redis_secret_info
+  failed_when: false
+  no_log: true
+
+- name: GitLab Redis | Reuse password from existing Secret
+  ansible.builtin.set_fact:
+    gitlab_install_redis_password_effective: >-
+      {{ gitlab_install_redis_secret_info.resources[0].data.password | b64decode }}
+  when: (gitlab_install_redis_secret_info.resources | default([]) | length) > 0
+  no_log: true
+  changed_when: false
+
+- name: GitLab Redis | Use password from vars when Secret missing
+  ansible.builtin.set_fact:
+    gitlab_install_redis_password_effective: "{{ gitlab_install_redis_password }}"
+  when:
+    - gitlab_install_redis_password_effective is not defined
+      or (gitlab_install_redis_password_effective | default('') | string | length) == 0
+    - (gitlab_install_redis_password | default('') | string | length) > 0
+  no_log: true
+  changed_when: false
+
+- name: GitLab Redis | Generate password when none provided
+  ansible.builtin.set_fact:
+    gitlab_install_redis_password_effective: >-
+      {{ lookup('password', '/dev/null length=32 chars=ascii_letters,digits') }}
+  when: >-
+    gitlab_install_redis_password_effective is not defined
+    or (gitlab_install_redis_password_effective | default('') | string | length) == 0
+  no_log: true
+  changed_when: false
+
+- name: GitLab Redis | Create password Secret
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: gitlab-redis-secret
+        namespace: "{{ name_space }}"
+      type: Opaque
+      stringData:
+        password: "{{ gitlab_install_redis_password_effective }}"
+  no_log: true
+
+- name: GitLab Redis | Lookup existing Deployment
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: gitlab-redis
+    namespace: "{{ name_space }}"
+  register: gitlab_install_redis_deploy
+  failed_when: false
+
+- name: GitLab Redis | Fail when existing Redis uses emptyDir
+  ansible.builtin.fail:
+    msg: >-
+      Existing gitlab-redis uses emptyDir. Migrating that data to a PVC is not
+      automatic. Authorize a migration separately, then rerun.
+  when:
+    - (gitlab_install_redis_deploy.resources | default([]) | length) > 0
+    - >-
+        (
+          gitlab_install_redis_deploy.resources[0].spec.template.spec.volumes
+          | default([])
+          | selectattr('emptyDir', 'defined')
+          | list
+          | length
+        ) > 0
+
+- name: GitLab Redis | Lookup existing PVC
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: gitlab-redis
+    namespace: "{{ name_space }}"
+  register: gitlab_install_redis_pvc
+  failed_when: false
+
+- name: GitLab Redis | Create PVC when missing
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: gitlab-redis
+        namespace: "{{ name_space }}"
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: "{{ gitlab_install_redis_pvc_class }}"
+        resources:
+          requests:
+            storage: "{{ gitlab_install_redis_pvc_size }}"
+  when: (gitlab_install_redis_pvc.resources | default([]) | length) == 0
+
+- name: GitLab Redis | Deploy Redis
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gitlab-redis
+        namespace: "{{ name_space }}"
+        labels:
+          app.kubernetes.io/name: gitlab-redis
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: gitlab-redis
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: gitlab-redis
+          spec:
+            containers:
+              - name: redis
+                image: "{{ gitlab_install_redis_image }}"
+                command:
+                  - /bin/sh
+                  - -ec
+                  - redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes --dir /data
+                env:
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: gitlab-redis-secret
+                        key: password
+                ports:
+                  - containerPort: 6379
+                    name: redis
+                volumeMounts:
+                  - name: data
+                    mountPath: /data
+            volumes:
+              - name: data
+                persistentVolumeClaim:
+                  claimName: gitlab-redis
+
+- name: GitLab Redis | Create Service
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: gitlab-redis
+        namespace: "{{ name_space }}"
+      spec:
+        selector:
+          app.kubernetes.io/name: gitlab-redis
+        ports:
+          - name: redis
+            port: 6379
+            targetPort: 6379
+
+- name: GitLab Redis | Wait until Ready
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ name_space }}"
+    label_selectors:
+      - app.kubernetes.io/name=gitlab-redis
+  register: gitlab_install_redis_wait
+  until: >-
+    (gitlab_install_redis_wait.resources | default([]) | length > 0)
+    and (
+      (gitlab_install_redis_wait.resources[0].status.conditions | default([])
+        | selectattr('type', 'equalto', 'Ready')
+        | selectattr('status', 'equalto', 'True')
+        | list | length) > 0
+    )
+  retries: 36
+  delay: 10
+  failed_when: false
+
+- name: GitLab Redis | Fail with sanitized pod status
+  ansible.builtin.fail:
+    msg: >-
+      GitLab Redis did not become Ready in {{ name_space }}.
+      {{
+        gitlab_install_redis_wait.resources
+        | default([])
+        | infra.automation_development_office.gitlab_sanitize_pod_status
+      }}
+  when: gitlab_install_redis_wait.failed | default(false) | bool

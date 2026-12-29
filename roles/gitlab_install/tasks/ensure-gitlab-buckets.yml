@@ -1,0 +1,132 @@
+# yamllint disable rule:line-length
+- name: GitLab buckets | Resolve required bucket names
+  ansible.builtin.set_fact:
+    gitlab_install_bucket_map: >-
+      {{ {} | infra.automation_development_office.gitlab_required_buckets }}
+  changed_when: false
+
+- name: GitLab buckets | Create helper Secret
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: gitlab-bucket-ensure
+        namespace: "{{ name_space }}"
+      type: Opaque
+      stringData:
+        S3_ACCESS_KEY: "{{ gitlab_install_object_access_effective }}"
+        S3_SECRET_KEY: "{{ gitlab_install_object_secret_effective }}"
+        S3_ENDPOINT: "{{ gitlab_install_object_endpoint_effective }}"
+        S3_REGION: "{{ gitlab_install_object_storage_region | default('us-east-1') }}"
+        S3_TLS_VERIFY: "{{ gitlab_install_object_storage_tls_verify | default(true) | bool | ternary('true', 'false') }}"
+        S3_CREATE_BUCKETS: "{{ gitlab_install_object_storage_create_buckets_effective | bool | ternary('true', 'false') }}"
+        S3_BUCKETS: "{{ gitlab_install_bucket_map.values() | list | join(',') }}"
+  no_log: true
+
+- name: GitLab buckets | Create helper ConfigMap
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: gitlab-bucket-ensure
+        namespace: "{{ name_space }}"
+      data:
+        ensure_gitlab_buckets.py: "{{ lookup('ansible.builtin.file', role_path ~ '/files/ensure_gitlab_buckets.py') }}"
+
+- name: GitLab buckets | Remove previous helper Job
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    state: absent
+    api_version: batch/v1
+    kind: Job
+    name: gitlab-bucket-ensure
+    namespace: "{{ name_space }}"
+    wait: true
+    wait_timeout: 60
+  failed_when: false
+
+- name: GitLab buckets | Run bucket helper Job
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: gitlab-bucket-ensure
+        namespace: "{{ name_space }}"
+      spec:
+        ttlSecondsAfterFinished: 600
+        backoffLimit: 4
+        template:
+          spec:
+            restartPolicy: OnFailure
+            containers:
+              - name: ensure-buckets
+                image: "{{ gitlab_install_bucket_job_image }}"
+                command: [python3, /opt/ensure_gitlab_buckets.py]
+                envFrom:
+                  - secretRef:
+                      name: gitlab-bucket-ensure
+                volumeMounts:
+                  - name: script
+                    mountPath: /opt/ensure_gitlab_buckets.py
+                    subPath: ensure_gitlab_buckets.py
+                    readOnly: true
+            volumes:
+              - name: script
+                configMap:
+                  name: gitlab-bucket-ensure
+
+- name: GitLab buckets | Wait for helper Job
+  kubernetes.core.k8s_info:
+    api_version: batch/v1
+    kind: Job
+    name: gitlab-bucket-ensure
+    namespace: "{{ name_space }}"
+  register: gitlab_install_bucket_job
+  until:
+    - gitlab_install_bucket_job.resources | default([]) | length > 0
+    - >-
+        (
+          gitlab_install_bucket_job.resources[0].status.succeeded | default(0) | int
+        ) >= 1
+        or
+        (
+          gitlab_install_bucket_job.resources[0].status.failed | default(0) | int
+        ) >= 1
+  retries: 30
+  delay: 6
+  failed_when: false
+
+- name: GitLab buckets | Collect helper Job pods
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ name_space }}"
+    label_selectors:
+      - job-name=gitlab-bucket-ensure
+  register: gitlab_install_bucket_pods
+  failed_when: false
+
+- name: GitLab buckets | Fail when buckets are missing or unreachable
+  ansible.builtin.fail:
+    msg: >-
+      GitLab object storage bucket check failed for {{ gitlab_install_object_endpoint_effective }}.
+      Dedicated storage creates missing buckets automatically.
+      External storage creates buckets only when gitlab_install_object_storage_create_buckets is true.
+      {{
+        gitlab_install_bucket_pods.resources
+        | default([])
+        | infra.automation_development_office.gitlab_sanitize_pod_status
+      }}
+  when: >-
+    (
+      gitlab_install_bucket_job.resources
+      | default([])
+      | first
+      | default({})
+    ).status.succeeded | default(0) | int < 1

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """Fail if raw ``#`` comments appear inside Jinja ``{{ }}`` in generate-env tasks.
 
 Usage (from ado collection root):

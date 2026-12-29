@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """Validate nested AWS collection playbook FQCNs against a built artifact.
 
 1. Build + install this collection into a collections path (reuse deps if present).

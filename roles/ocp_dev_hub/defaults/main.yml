@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ---
 state: present
-dev_hub_instance_name: chad-lab
+dev_hub_instance_name: devhub
 dev_hub_hostname: "{{ hostname | default('') }}"
-dev_hub_keycloak_realm: rhlab
+dev_hub_keycloak_realm: ""
 dev_hub_keycloak_client_id: rhdh
 dev_hub_gitlab_host: ""
 dev_hub_catalog_url: ""

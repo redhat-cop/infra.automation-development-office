@@ -2,7 +2,7 @@
 controller_templates:
   - name: ADO | Satellite Keycloak OIDC
     organization: '{{ bootstrap_controller_organization }}'
-    description: Bootstrap - Wire Satellite login to Keycloak OIDC (ado-satellite / rhlab)
+    description: Bootstrap - Wire Satellite login to Keycloak OIDC (ado-satellite)
     playbook: playbooks/satellite/ado-configure-satellite-oidc-bootstrap.yml
     inventory: '{{ bootstrap_controller_satellite_inventory_name }}'
     project: '{{ bootstrap_controller_project_name }}'

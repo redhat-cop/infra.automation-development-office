@@ -87,7 +87,7 @@ Restrict egress from a namespace to one internal range, denying the rest:
               egress:
                 - type: Allow
                   to:
-                    cidrSelector: 10.0.0.0/8
+                    cidrSelector: 192.0.2.0/24
                 - type: Deny
                   to:
                     cidrSelector: 0.0.0.0/0
@@ -101,8 +101,8 @@ ocp_egress_resources:
     name: finance-egressip
     spec:
       egressIPs:
-        - 10.100.0.50
-        - 10.100.0.51
+        - 192.0.2.50
+        - 192.0.2.51
       namespaceSelector:
         matchLabels:
           tenant: finance

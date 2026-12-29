@@ -1,0 +1,187 @@
+# yamllint disable rule:line-length
+- name: Wait for GitLab custom resource to report Running
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs/gitlab"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200]
+    return_content: true
+  register: gitlab_install_ready_cr
+  until: >-
+    (gitlab_install_ready_cr.json.status.phase | default('') | lower) in ['running', 'ready']
+  retries: "{{ gitlab_install_ready_retries | default(60) | int }}"
+  delay: "{{ gitlab_install_ready_delay | default(10) | int }}"
+  failed_when: false
+  no_log: true
+
+- name: Collect GitLab pods after readiness wait
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ name_space }}"
+  register: gitlab_install_ready_pods
+  failed_when: false
+
+- name: Fail when GitLab did not become ready
+  ansible.builtin.fail:
+    msg: >-
+      GitLab custom resource in {{ name_space }} did not become Running.
+      Phase: {{ gitlab_install_ready_cr.json.status.phase | default('unknown') }}.
+      {{
+        gitlab_install_ready_pods.resources
+        | default([])
+        | infra.automation_development_office.gitlab_sanitize_pod_status
+      }}
+  when: >-
+    (gitlab_install_ready_cr.json.status.phase | default('') | lower) not in ['running', 'ready']
+
+- name: Verify GitLab Route TLS termination
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ name_space }}"
+  register: gitlab_install_routes
+  failed_when: false
+
+- name: Record the GitLab webservice Route
+  ansible.builtin.set_fact:
+    gitlab_install_webservice_route: >-
+      {{
+        gitlab_install_routes.resources
+        | default([])
+        | selectattr('spec.host', 'defined')
+        | selectattr('spec.host', 'equalto', gitlab_install_hostname)
+        | list
+        | first
+        | default({})
+      }}
+  changed_when: false
+
+- name: Create a fallback GitLab Route when the operator did not publish one
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata:
+        name: "{{ gitlab_install_route_name | default('gitlab') }}"
+        namespace: "{{ name_space }}"
+      spec:
+        host: "{{ gitlab_install_hostname }}"
+        to:
+          kind: Service
+          name: "{{ gitlab_install_route_service | default('gitlab-webservice-default') }}"
+        port:
+          targetPort: "{{ gitlab_install_route_target_port | default('http-webservice') }}"
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+  when:
+    - gitlab_install_create_route | default(true) | bool
+    - (gitlab_install_webservice_route | default({}) | length) == 0
+
+- name: Re-read GitLab Routes after fallback
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ name_space }}"
+  register: gitlab_install_routes
+  failed_when: false
+
+- name: Record the GitLab webservice Route after fallback
+  ansible.builtin.set_fact:
+    gitlab_install_webservice_route: >-
+      {{
+        gitlab_install_routes.resources
+        | default([])
+        | selectattr('spec.host', 'defined')
+        | selectattr('spec.host', 'equalto', gitlab_install_hostname)
+        | list
+        | first
+        | default({})
+      }}
+  changed_when: false
+
+- name: Read the selected GitLab TLS Secret for the Route
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitlab_install_tls_secret_effective }}"
+    namespace: "{{ name_space }}"
+  register: gitlab_install_route_tls_secret
+  when:
+    - gitlab_install_tls_mode | default('edge') != 'edge'
+    - (gitlab_install_tls_secret_effective | default('') | length) > 0
+  no_log: true
+
+- name: Apply the selected certificate to the GitLab Route
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    apply: true
+    definition:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata:
+        name: "{{ gitlab_install_webservice_route.metadata.name }}"
+        namespace: "{{ name_space }}"
+      spec:
+        host: "{{ gitlab_install_hostname }}"
+        to: "{{ gitlab_install_webservice_route.spec.to }}"
+        port: "{{ gitlab_install_webservice_route.spec.port | default({'targetPort': gitlab_install_route_target_port | default('http-webservice')}) }}"
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+          certificate: "{{ gitlab_install_route_tls_secret.resources[0].data['tls.crt'] | b64decode }}"
+          key: "{{ gitlab_install_route_tls_secret.resources[0].data['tls.key'] | b64decode }}"
+  when:
+    - gitlab_install_tls_mode | default('edge') != 'edge'
+    - (gitlab_install_webservice_route | default({}) | length) > 0
+    - (gitlab_install_route_tls_secret.resources | default([]) | length) > 0
+  no_log: true
+
+- name: Re-read GitLab Routes after TLS configuration
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ name_space }}"
+  register: gitlab_install_routes
+  failed_when: false
+
+- name: Fail when the GitLab Route TLS termination does not match the selected mode
+  ansible.builtin.fail:
+    msg: >-
+      GitLab Route for {{ gitlab_install_hostname }} is missing or does not terminate TLS.
+      TLS mode {{ gitlab_install_tls_mode }} requires an OpenShift Route with TLS termination.
+      A certificate Secret alone does not configure the Route.
+  when: >-
+    (
+      gitlab_install_routes.resources
+      | default([])
+      | selectattr('spec.host', 'defined')
+      | selectattr('spec.host', 'equalto', gitlab_install_hostname)
+      | selectattr('spec.tls.termination', 'defined')
+      | list
+      | length
+    ) == 0
+
+- name: Fail when a custom GitLab certificate is not present on the Route
+  ansible.builtin.fail:
+    msg: >-
+      GitLab Route for {{ gitlab_install_hostname }} does not contain the selected
+      TLS certificate. TLS mode {{ gitlab_install_tls_mode }} requires the Route
+      to terminate TLS with Secret {{ gitlab_install_tls_secret_effective }}.
+      A certificate Secret alone does not configure the Route.
+  when:
+    - gitlab_install_tls_mode | default('edge') != 'edge'
+    - >-
+        (
+          gitlab_install_routes.resources
+          | default([])
+          | selectattr('spec.host', 'defined')
+          | selectattr('spec.host', 'equalto', gitlab_install_hostname)
+          | selectattr('spec.tls.certificate', 'defined')
+          | list
+          | length
+        ) == 0
