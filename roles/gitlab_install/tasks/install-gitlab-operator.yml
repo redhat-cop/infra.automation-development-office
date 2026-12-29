@@ -107,6 +107,8 @@
           'chart9_external': (gitlab_install_chart9.mode | default('')) == 'external',
           'buckets': gitlab_install_object_storage_resolution.buckets | default({}),
           's3_ca': (gitlab_install_object_storage_resolution.ca_cert | default('') | length) > 0,
+          's3_ca_configmap': gitlab_install_object_storage_resolution.ca_configmap | default(''),
+          's3_replaced': (gitlab_install_object_storage_resolution.action | default('')) == 'replace',
           'object_storage_refs': gitlab_install_object_storage_resolution.refs | default({})
         }
         | infra.automation_development_office.gitlab_build_cr

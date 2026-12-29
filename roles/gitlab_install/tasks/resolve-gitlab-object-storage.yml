@@ -39,7 +39,7 @@
 
 - name: GitLab object storage | Read the installed S3 CA certificate
   ansible.builtin.uri:
-    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/configmaps/gitlab-s3-ca"
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/configmaps/{{ (gitlab_install_object_existing_cr | infra.automation_development_office.gitlab_existing_object_storage).ca_configmap }}"
     method: GET
     headers:
       Authorization: "Bearer {{ gitlab_install_api_token }}"
@@ -48,6 +48,27 @@
     return_content: true
   register: gitlab_install_object_ca_lookup
   when: gitlab_install_object_existing_cr | length > 0
+
+- name: GitLab object storage | Look for evidence that GitLab was used
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/{{ item }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+  loop:
+    - "apis/apps/v1/namespaces/{{ name_space }}/deployments"
+    - "apis/apps/v1/namespaces/{{ name_space }}/statefulsets"
+    - "apis/batch/v1/namespaces/{{ name_space }}/jobs"
+    - "api/v1/namespaces/{{ name_space }}/pods"
+    - "api/v1/namespaces/{{ name_space }}/persistentvolumeclaims"
+  register: gitlab_install_usage_lookup
+  failed_when: false
+  no_log: true
+  when:
+    - gitlab_install_object_existing_cr | length > 0
+    - gitlab_install_object_storage_replacement | default('') | string | length > 0
 
 - name: GitLab object storage | Resolve the S3 connection
   ansible.builtin.set_fact:
@@ -69,7 +90,10 @@
           'installed_ca_cert': (gitlab_install_object_ca_lookup.json.data | default({}))['s3-ca.crt'] | default('') if (gitlab_install_object_ca_lookup.status | default(0) | int) == 200 else '',
           'create_buckets': gitlab_install_object_storage_create_buckets | default(false),
           'buckets': gitlab_install_object_storage_buckets | default({}),
-          'keep_existing': gitlab_install_object_storage_keep_existing | default(false)
+          'keep_existing': gitlab_install_object_storage_keep_existing | default(false),
+          'replacement': gitlab_install_object_storage_replacement | default(''),
+          'postgres_name': gitlab_install_postgres_name | default('gitlab-postgresql'),
+          'inventory': gitlab_install_usage_lookup.results | default([]) | infra.automation_development_office.gitlab_usage_inventory
         }
         | infra.automation_development_office.gitlab_resolve_object_storage
       }}

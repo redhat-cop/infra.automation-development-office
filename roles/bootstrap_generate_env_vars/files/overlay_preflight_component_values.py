@@ -2348,6 +2348,7 @@ def merge_component(component, cfg):
                         if value and str(value).strip()
                     },
                     "keep_existing": s3_keep,
+                    "replacement": str(public_values.get("object_storage_replacement") or "").strip().lower(),
                 }
                 for s3_key, s3_value in s3_vars.items():
                     vars_data[f"gitlab_install_object_storage_{s3_key}"] = s3_value

@@ -16,7 +16,8 @@
   changed_when: false
   no_log: true
 
-# For an installed GitLab, only Secrets confirmed missing are written.
+# For an installed GitLab, only Secrets confirmed missing are written,
+# or new Secrets under different names for an authorized replacement.
 - name: GitLab object storage | Write connection Secrets
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
@@ -42,7 +43,7 @@
       apiVersion: v1
       kind: ConfigMap
       metadata:
-        name: gitlab-s3-ca
+        name: "{{ gitlab_install_object_storage_resolution.ca_configmap | default('gitlab-s3-ca') }}"
         namespace: "{{ name_space }}"
       data:
         s3-ca.crt: "{{ gitlab_install_object_storage_resolution.ca_cert }}"

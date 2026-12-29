@@ -73,6 +73,9 @@ gitlab_install_object_storage_buckets: {}
 gitlab_install_object_storage_create_buckets: false
 # Require and keep the connection of an installed GitLab.
 gitlab_install_object_storage_keep_existing: false
+# Empty keeps installed storage. "review" holds different settings without applying them.
+# "replace" authorizes switching an installation verified as unused to these settings.
+gitlab_install_object_storage_replacement: ""
 # Used only for older configurations whose endpoint has no http:// or https://.
 gitlab_install_object_storage_port: 9000
 gitlab_install_object_storage_tls: false

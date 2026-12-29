@@ -104,6 +104,7 @@ def test_generated_full_install(work, cluster, using_aap):
     repo = generate(work, using_aap, {
         "root_password": "SYNTHETIC-gitlab-root",
         "object_storage_tls_verify": False,
+        "object_storage_replacement": "replace",
         "object_storage_ca_cert": ca,
         "storage": "block",
         "postgres_storage": "shared",
@@ -139,6 +140,15 @@ def test_generated_full_install(work, cluster, using_aap):
     assert {c["spec"]["storageClassName"] for c in cluster.list("PersistentVolumeClaim")} == {"shared"}
     assert chart["values"]["global"]["gatewayApi"]["enabled"] is False
     assert chart["values"]["global"]["ingress"]["enabled"] is True
+    assert values["gitlab_install_object_storage_replacement"] == "replace"
+    cluster.leave_unfinished()
+    assert "Replacing object storage" in run_generated(work, cluster, repo, using_aap)
+    replaced = execution.chart(cluster)["values"]["global"]
+    assert replaced["appConfig"]["object_store"]["connection"]["secret"].startswith("gitlab-object-storage-")
+    [trusted] = replaced["certificates"]["customCAs"]
+    assert cluster.get("ConfigMap", trusted["configMap"])["data"]["s3-ca.crt"] == ca
+    assert cluster.get("ConfigMap", "gitlab-s3-ca")
+    del cluster.objects[("PersistentVolumeClaim", "gitlab-object-storage")]
     container = cluster.get("Deployment", "gitlab-postgresql")["spec"]["template"]["spec"]["containers"][0]
     container["image"] = "registry.redhat.io/rhel9/postgresql-15:latest"
     cluster.writes.clear()

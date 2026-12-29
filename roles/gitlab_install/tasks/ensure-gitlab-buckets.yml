@@ -117,7 +117,8 @@
       ADO creates missing buckets only when gitlab_install_object_storage_create_buckets is true.
       {{
         'The installed GitLab connection was left unchanged. Restore the S3 service, then rerun.'
-        if gitlab_install_object_storage_resolution.action == 'preserve' else ''
+        if gitlab_install_object_storage_resolution.action == 'preserve'
+        else ('The installed GitLab connection was left unchanged.' if gitlab_install_object_storage_resolution.action == 'replace' else '')
       }}
       Details: oc logs job/gitlab-bucket-ensure -n {{ name_space }}.
       {{

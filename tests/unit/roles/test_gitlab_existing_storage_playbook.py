@@ -98,3 +98,46 @@ def test_s3_tls_settings_are_applied_and_kept(run, cluster, tmp_path, ansible, v
     assert code == 0, out
     assert read(check, "S3_CA_CERT") == ca and ("ConfigMap", "gitlab-s3-ca") not in cluster.writes
     assert ex.chart(cluster)["values"]["global"]["certificates"] == trusted
+
+
+@pytest.mark.parametrize("ansible,version", [(ex.VERSIONS[0], {}), (ex.VERSIONS[-1], {**ex.pin("3.0.0"), "gitlab_install_chart_version": "9.11.4"})])
+def test_authorized_replacement_of_unused_storage(run, cluster, ansible, version):
+    replace = {**FULL, **version, "gitlab_install_object_storage_replacement": "replace"}
+    code, out = run({**replace}, ansible)  # A fresh install ignores the setting.
+    assert code == 0, out
+    code, out = run({**replace, "gitlab_install_object_storage_endpoint": "https://other.example.test"}, ansible)
+    assert code != 0 and "administrator must migrate" in out, out
+
+    cluster.leave_unfinished()
+    before = {k: copy.deepcopy(v) for k, v in cluster.objects.items()}
+    for values, message in [
+        ({**FULL, **version}, "requires a migration"),
+        ({**replace, "gitlab_install_object_storage_replacement": "review"}, "not authorized"),
+    ]:
+        code, out = run(values, ansible)
+        assert code != 0 and message in out, out
+    cluster.forbidden = "statefulsets"
+    code, out = run(replace, ansible)
+    assert code != 0 and "could not list statefulsets" in out, out
+    cluster.forbidden = ""
+    cluster.s3_up = False
+    code, out = run(replace, ansible)
+    assert code != 0 and "left unchanged" in out, out
+    cluster.s3_up = True
+    assert cluster.get("GitLab", "gitlab") == before[("GitLab", "gitlab")]
+    assert not [n for k, n in cluster.writes if k == "Secret" and n != "gitlab-bucket-ensure"]
+
+    code, out = run(replace, ansible)
+    assert code == 0 and "Replacing object storage http://gitlab-minio:9000" in out, out
+    values = ex.chart(cluster)["values"]
+    new = values["global"]["appConfig"]["object_store"]["connection"]["secret"]
+    assert new.startswith("gitlab-object-storage-")
+    assert values["registry"]["storage"]["secret"].startswith("gitlab-registry-storage-")
+    assert "https://s3.example.test" in base64.b64decode(cluster.get("Secret", new)["data"]["connection"]).decode()
+    for key in (CONN, REG, BACKUP, ("Deployment", "gitlab-minio"), ("PersistentVolumeClaim", "gitlab-object-storage")):
+        assert cluster.get(*key) == before[key]
+
+    cluster.writes.clear()
+    code, out = run(replace, ansible)
+    assert code == 0 and "Keeping the installed" in out, out
+    assert ex.chart(cluster)["values"]["global"]["appConfig"]["object_store"]["connection"]["secret"] == new

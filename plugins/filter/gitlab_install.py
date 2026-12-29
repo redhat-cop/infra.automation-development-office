@@ -9,6 +9,8 @@ Helm compatibility is checked separately because spec.chart.values is free-form.
 from __future__ import annotations
 
 import base64
+import datetime
+import hashlib
 import re
 import ssl
 import urllib.parse
@@ -467,11 +469,12 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
             "packages": {"bucket": buckets["packages"]},
             "backups": {"bucket": buckets["backups"], "tmpBucket": buckets["tmp"]},
         }
-        # Trusted CAs for GitLab's outbound connections. Installed entries are kept.
+        # Trusted CAs for GitLab's outbound connections. Other installed entries are kept.
         custom_cas = [ca for ca in _plain(_as_dict(kept.get("certificates")).get("customCAs") or [])
-                      if _as_dict(ca).get("configMap") != S3_CA_CONFIGMAP or not _flag(data.get("s3_ca"))]
+                      if not _is_s3_ca(ca) or not (_flag(data.get("s3_ca")) or _flag(data.get("s3_replaced")))]
         if _flag(data.get("s3_ca")):
-            custom_cas.append({"configMap": S3_CA_CONFIGMAP, "keys": [S3_CA_KEY]})
+            custom_cas.append({"configMap": _text(data.get("s3_ca_configmap")) or S3_CA_CONFIGMAP,
+                               "keys": [S3_CA_KEY]})
         if custom_cas:
             values["global"]["certificates"] = {"customCAs": custom_cas}
         values["global"]["registry"] = {"bucket": buckets["registry"]}
@@ -908,9 +911,11 @@ def gitlab_existing_object_storage(existing: Any) -> dict[str, Any]:
         for name, ref in refs.items()
         if _text(ref.get("secret"))
     }
+    custom_cas = _as_dict(global_values.get("certificates")).get("customCAs") or []
     return {
         "buckets": {key: value for key, value in buckets.items() if value},
         "refs": found,
+        "ca_configmap": next((_text(ca["configMap"]) for ca in custom_cas if _is_s3_ca(ca)), S3_CA_CONFIGMAP),
         "secrets": [
             {
                 "document": name,
@@ -931,6 +936,13 @@ OBJECT_SECRETS = {
 
 S3_CA_CONFIGMAP = "gitlab-s3-ca"
 S3_CA_KEY = "s3-ca.crt"
+
+
+def _is_s3_ca(entry: Any) -> bool:
+    name = _text(_as_dict(entry).get("configMap"))
+    return name == S3_CA_CONFIGMAP or name.startswith(S3_CA_CONFIGMAP + "-")
+
+
 S3_SKIP_LIMIT = (
     "GitLab object storage (Rails and Workhorse) has no supported way to skip certificate "
     "verification and still verifies the S3 certificate. For a private or self-signed "
@@ -981,11 +993,95 @@ def _surviving_endpoint(registry: str, backup: str) -> str:
     return ""
 
 
+USAGE_LISTS = ("deployments", "statefulsets", "jobs", "pods", "persistentvolumeclaims")
+# Resources that can exist before any GitLab application component is created.
+PRE_APP_WORKLOADS = ("gitlab-controller-manager", "gitlab-redis", "gitlab-minio", "gitlab-bucket-ensure",
+                     "gitlab-postgres-check", "gitlab-shared-secrets", "gitlab-selfsigned-cert",
+                     "gitlab-nginx-ingress")
+MIGRATION_REQUIRED = ("An administrator must migrate the object storage outside ADO. "
+                      "ADO left the installed connection unchanged.")
+
+
+def _created(item: Any):
+    try:
+        return datetime.datetime.strptime(
+            _text(_as_dict(_as_dict(item).get("metadata")).get("creationTimestamp")), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+
+
+def gitlab_usage(existing: Any, inventory: Any, postgres: Any = "") -> dict[str, str]:
+    """Decide whether an installed GitLab can hold data.
+
+    state is "unused" only with evidence that GitLab never started its application,
+    "used" when it ran or has application resources, and "unknown" otherwise.
+    inventory maps each name in USAGE_LISTS to a list of objects.
+    """
+    def verdict(state, reason):
+        return {"state": state, "reason": reason}
+
+    cr = _as_dict(existing)
+    status = _as_dict(cr.get("status"))
+    phase = _text(status.get("phase"))
+    conditions = {_text(_as_dict(c).get("type")): _text(_as_dict(c).get("status"))
+                  for c in status.get("conditions") or []}
+    if phase.lower() in {"running", "ready"} or conditions.get("Available") == "True":
+        return verdict("used", f"GitLab is running (phase {phase or 'unknown'}) and may hold data.")
+    if _text(status.get("version")):
+        return verdict("used", f"GitLab {_text(status.get('version'))} was already deployed and may hold data.")
+    if phase.lower() != "preparing":
+        return verdict("unknown", f"ADO cannot tell whether GitLab holds data in phase {phase or 'unknown'}.")
+
+    lists = _as_dict(inventory)
+    unreadable = [name for name in USAGE_LISTS if not isinstance(lists.get(name), list)]
+    if unreadable:
+        return verdict("unknown", f"ADO could not list {', '.join(unreadable)} to check whether GitLab holds data.")
+
+    database = _text(postgres) or "gitlab-postgresql"
+    allowed = (database, *PRE_APP_WORKLOADS)
+    volumes = {database, "gitlab-redis", "gitlab-object-storage", "gitlab-minio"}
+    found = []
+    for kind in USAGE_LISTS:
+        for item in lists[kind]:
+            name = _text(_as_dict(_as_dict(item).get("metadata")).get("name"))
+            known = name in volumes if kind == "persistentvolumeclaims" else any(
+                name == prefix or name.startswith(prefix + "-") for prefix in allowed)
+            if not known:
+                found.append(name)
+    if found:
+        return verdict("used", f"The namespace has resources that may hold or use GitLab data: {', '.join(sorted(set(found))[:3])}.")
+
+    values = _as_dict(_as_dict(_as_dict(cr.get("spec")).get("chart")).get("values"))
+    host = _text(_as_dict(_as_dict(values.get("global")).get("psql")).get("host"))
+    if host != database:
+        return verdict("unknown", f"ADO cannot check whether database {host or '(unset)'} holds GitLab data.")
+    for item in lists["persistentvolumeclaims"]:
+        if _text(_as_dict(item.get("metadata")).get("name")) != database:
+            continue
+        volume_at, cr_at = _created(item), _created(cr)
+        if not volume_at or not cr_at:
+            return verdict("unknown", f"ADO cannot tell when database volume {database} was created.")
+        if (cr_at - volume_at).total_seconds() > 3600:
+            return verdict("unknown", f"Database volume {database} is older than this GitLab and may hold data.")
+    return verdict("unused", "GitLab stopped before creating any application workloads or repository volumes.")
+
+
+def gitlab_usage_inventory(lookups: Any) -> dict[str, list]:
+    """Collect the readable lists from the usage lookups."""
+    inventory = {}
+    for lookup in lookups or []:
+        items = _as_dict(_as_dict(lookup).get("json")).get("items")
+        if int(lookup.get("status") or 0) == 200 and isinstance(items, list):
+            inventory[_text(lookup.get("item")).rsplit("/", 1)[-1]] = _plain(items)
+    return inventory
+
+
 def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
     """Decide how GitLab connects to existing S3-compatible storage.
 
-    action is "configure" (write connection Secrets) or "preserve" (keep the
-    connection an installed GitLab already uses).
+    action is "configure" (write connection Secrets), "preserve" (keep the
+    connection an installed GitLab already uses), or "replace" (point an unused
+    GitLab at new connection Secrets and leave the old ones in place).
     """
     data = _as_dict(params)
     existing_cr = _as_dict(data.get("existing_cr"))
@@ -1008,6 +1104,7 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
         "tls_verify": _flag(data.get("tls_verify"), True),
         "ca_cert": _text(data.get("ca_cert")) or _text(data.get("installed_ca_cert")),
         "write_ca": bool(_text(data.get("ca_cert"))),
+        "ca_configmap": installed["ca_configmap"],
         "create_buckets": _flag(data.get("create_buckets")),
         "buckets": gitlab_required_buckets({**installed["buckets"], **requested_buckets}),
         "refs": refs,
@@ -1030,6 +1127,11 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
         return fail(_s3_ca_problem(result["ca_cert"]))
 
     keep_existing = _flag(data.get("keep_existing"))
+    replacement = _text(data.get("replacement")).lower()
+    if replacement not in ("", "review", "replace"):
+        return fail("gitlab_install_object_storage_replacement must be empty, review, or replace.")
+    if replacement and keep_existing:
+        return fail("Choose either keeping the installed object storage or replacing it, not both.")
     if keep_existing:
         raw_endpoint = endpoint = access = secret = ""
         requested_buckets = {}
@@ -1065,7 +1167,7 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
                 f"Could not read object storage Secret {targets[name]['name']} "
                 f"(HTTP {status[name]}). Check access to Secrets in the GitLab namespace, then rerun."
             )
-        if status[name] == 200 and not docs[name]:
+        if status[name] == 200 and not docs[name] and not replacement:
             return fail(
                 f"Object storage Secret {targets[name]['name']} has no usable key "
                 f"'{targets[name]['key']}'. ADO does not overwrite it. Correct that Secret, then rerun."
@@ -1073,6 +1175,60 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
     if "connection" in status:
         current_text = docs["connection"]
     absent = [name for name in OBJECT_SECRETS if status.get(name) == 404]
+
+    if replacement and existing_cr:
+        missing = [label for label, value in (("endpoint URL", endpoint), ("access key", access),
+                                              ("secret key", secret)) if not value]
+        if missing:
+            return fail(f"Replacement object storage is missing: {', '.join(missing)}.")
+        current = _load_yaml(current_text)
+        current_endpoint = gitlab_s3_endpoint(current.get("endpoint")) or _text(current.get("endpoint"))
+        applied = (
+            current_endpoint == endpoint
+            and _text(current.get("aws_access_key_id")) == access
+            and _text(current.get("aws_secret_access_key")) == secret
+            and (_text(current.get("region")) or "us-east-1") == result["region"]
+            and _flag(current.get("path_style"), True) == result["path_style"]
+        )
+        if applied:
+            # A rerun after replacement keeps the connection already in use.
+            for name, code in status.items():
+                if code == 200 and not docs[name]:
+                    return fail(f"Object storage Secret {targets[name]['name']} has no usable key "
+                                f"'{targets[name]['key']}'. ADO does not overwrite it.")
+        else:
+            usage = gitlab_usage(existing_cr, data.get("inventory"), data.get("postgres_name"))
+            if usage["state"] != "unused":
+                return fail(f"Replacing GitLab object storage is not allowed. {usage['reason']} {MIGRATION_REQUIRED}")
+            if replacement == "review":
+                return fail("Replacement object storage was entered but not authorized. Authorize the "
+                            "replacement (gitlab_install_object_storage_replacement: replace) or keep "
+                            "the installed storage. ADO left the installed connection unchanged.")
+            # New names keep the previous Secrets and CA in place. A retry reuses them.
+            identity = "|".join([endpoint, result["region"], str(result["path_style"]), access,
+                                 *sorted(result["buckets"].values())])
+            suffix = hashlib.sha256(identity.encode()).hexdigest()[:8]
+            new = [{"document": doc, "name": f"{name}-{suffix}", "key": key}
+                   for doc, (name, key) in OBJECT_SECRETS.items()]
+            ca = _text(data.get("ca_cert"))
+            return {
+                **result,
+                "ok": True,
+                "action": "replace",
+                "reason": (
+                    f"Replacing object storage {current_endpoint or connection_ref['secret']} with {endpoint}. "
+                    f"{usage['reason']} Previous connection Secrets and data are left in place."
+                    + _s3_tls_note(endpoint, result["tls_verify"], ca)
+                ),
+                "endpoint": endpoint,
+                "access_key": access,
+                "secret_key": secret,
+                "ca_cert": ca,
+                "ca_configmap": f"{S3_CA_CONFIGMAP}-{suffix}",
+                "refs": {item["document"]: {"secret": item["name"], "key": item["key"]} for item in new},
+                "secrets": new,
+                "write": list(OBJECT_SECRETS),
+            }
 
     if existing_cr and current_text:
         current = _load_yaml(current_text)
@@ -1094,7 +1250,8 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
                 f"Existing GitLab object storage endpoint is {current_raw or 'unset'}. "
                 f"The requested value {endpoint} requires a migration. ADO does not "
                 "migrate GitLab data automatically. Leave the S3 settings empty to keep "
-                "the installed connection."
+                "the installed connection, or use Configure different object storage for an "
+                "installation that never started."
             )
         for key, name in requested_buckets.items():
             # Older installs left buckets unset and used the chart defaults.
@@ -1312,6 +1469,7 @@ class FilterModule:
             "gitlab_s3_endpoint": gitlab_s3_endpoint,
             "gitlab_existing_object_storage": gitlab_existing_object_storage,
             "gitlab_resolve_object_storage": gitlab_resolve_object_storage,
+            "gitlab_usage_inventory": gitlab_usage_inventory,
             "gitlab_object_storage_secrets": gitlab_object_storage_secrets,
             "gitlab_existing_migration_conflict": gitlab_existing_migration_conflict,
         }

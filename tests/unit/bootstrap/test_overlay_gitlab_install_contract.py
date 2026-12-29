@@ -102,6 +102,7 @@ def test_s3_connection_settings_are_generated(tmp_path: Path) -> None:
         "object_storage_endpoint": "https://s3.example.test",
         "object_storage_region": "eu-west-1",
         "object_storage_tls_verify": False,
+        "object_storage_replacement": "review",
         "object_storage_ca_cert": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
         "object_storage_path_style": False,
         "object_storage_buckets": {"lfs": "corp-lfs", "tmp": ""},
@@ -109,6 +110,7 @@ def test_s3_connection_settings_are_generated(tmp_path: Path) -> None:
     assert data["gitlab_install_object_storage_endpoint"] == "https://s3.example.test"
     assert data["gitlab_install_object_storage_region"] == "eu-west-1"
     assert data["gitlab_install_object_storage_tls_verify"] is False
+    assert data["gitlab_install_object_storage_replacement"] == "review"
     assert data["gitlab_install_object_storage_ca_cert"] == "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
     assert data["gitlab_install_object_storage_path_style"] is False
     assert data["gitlab_install_object_storage_buckets"] == {"lfs": "corp-lfs"}

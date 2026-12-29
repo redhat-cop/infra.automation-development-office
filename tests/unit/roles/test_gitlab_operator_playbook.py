@@ -37,7 +37,7 @@ CHARTS = {
 PLURALS = {"subscriptions": "Subscription", "clusterserviceversions": "ClusterServiceVersion",
            "installplans": "InstallPlan", "gitlabs": "GitLab", "secrets": "Secret",
            "deployments": "Deployment", "configmaps": "ConfigMap", "pods": "Pod", "nodes": "Node",
-           "persistentvolumeclaims": "PersistentVolumeClaim"}
+           "persistentvolumeclaims": "PersistentVolumeClaim", "statefulsets": "StatefulSet", "jobs": "Job"}
 APP = {"root_password": "SYNTHETIC-root"}
 S3 = {"gitlab_install_object_storage_endpoint": "https://s3.example.test",
       "gitlab_install_object_storage_access_key": "access",
@@ -77,6 +77,7 @@ class Cluster:
         self.pg_version = "170006"
         self.pg_pod_rejected = False
         self.s3_up = True
+        self.forbidden = ""
         self.storage_classes = [storage_class("block", "rbd.csi.ceph.com", default=True)]
         # An unrelated pending InstallPlan that must never be approved.
         self.put(obj("InstallPlan", "install-other", spec={"approved": False, "clusterServiceVersionNames": ["other.v1.0.0"]},
@@ -127,6 +128,19 @@ class Cluster:
             "installPlanApproval": "Automatic", "startingCSV": f"{PKG}.v{version}"})
         self.subscribe(sub)
         return copy.deepcopy(sub)
+
+    def leave_unfinished(self):
+        """Turn the installed GitLab into one stuck before its application started."""
+        cr = self.get("GitLab", "gitlab")
+        cr["status"] = {"phase": "Preparing", "conditions": [{"type": "Available", "status": "False"}]}
+        cr["metadata"]["creationTimestamp"] = "2026-01-01T10:05:00Z"
+        self.get("PersistentVolumeClaim", "gitlab-postgresql")["metadata"]["creationTimestamp"] = "2026-01-01T10:00:00Z"
+        old = "endpoint: http://gitlab-minio:9000\naws_access_key_id: old\naws_secret_access_key: old\n"
+        self.get("Secret", "gitlab-object-storage")["data"]["connection"] = base64.b64encode(old.encode()).decode()
+        self.put(obj("Deployment", "gitlab-minio"))
+        self.put(obj("PersistentVolumeClaim", "gitlab-object-storage"))
+        self.writes.clear()
+        return cr
 
     def k8s(self, op, args):
         item = args.get("definition") or {}
@@ -189,6 +203,8 @@ class Cluster:
             assert body["metadata"]["resourceVersion"] == "7"
             self.approve()
             return 200, self.get("InstallPlan", parts[-1])
+        if parts[-1] == self.forbidden:
+            return 403, {"kind": "Status", "code": 403}
         if parts[-1] in PLURALS:
             return 200, {"items": self.list(PLURALS[parts[-1]])}
         found = self.get(PLURALS.get(parts[-2]), parts[-1])

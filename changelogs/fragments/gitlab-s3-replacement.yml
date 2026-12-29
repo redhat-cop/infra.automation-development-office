@@ -1,0 +1,6 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Allow an authorized replacement of object storage
+    for an installation verified as unused with
+    ``gitlab_install_object_storage_replacement``.
