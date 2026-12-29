@@ -1,0 +1,15 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Added GitLab Operator version selection with manual
+    InstallPlan approval and an operator-only run. Existing subscriptions
+    and operators are preserved.
+bugfixes:
+  - >-
+    gitlab_install - Fixed rendering of S3 connection Secrets on
+    ansible-core 2.16.
+breaking_changes:
+  - >-
+    gitlab_install - New chart 9.x installs disable the chart-bundled
+    dependencies and require external PostgreSQL, Redis, and S3 storage.
+    Existing chart 9.x installs keep their dependencies.

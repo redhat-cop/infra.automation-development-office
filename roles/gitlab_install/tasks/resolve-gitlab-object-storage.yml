@@ -1,0 +1,74 @@
+---
+# yamllint disable rule:line-length
+# Decide how GitLab connects to existing S3-compatible object storage.
+# Everything here is read-only. GitLab never deploys an object storage service.
+
+- name: GitLab object storage | Record the installed connection
+  ansible.builtin.set_fact:
+    gitlab_install_object_existing_cr: >-
+      {{
+        gitlab_install_existing_gitlab.json
+        if (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+        else {}
+      }}
+  changed_when: false
+  no_log: true
+
+- name: GitLab object storage | Read the installed connection Secret
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/secrets/{{ gitlab_install_object_secret_name }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  vars:
+    gitlab_install_object_secret_name: >-
+      {{
+        (
+          gitlab_install_object_existing_cr
+          | infra.automation_development_office.gitlab_existing_object_storage
+        ).refs.connection.secret | default('gitlab-object-storage')
+      }}
+  register: gitlab_install_object_connection_lookup
+  failed_when: false
+  no_log: true
+  when: gitlab_install_object_existing_cr | length > 0
+
+- name: GitLab object storage | Resolve the S3 connection
+  ansible.builtin.set_fact:
+    gitlab_install_object_storage_resolution: >-
+      {{
+        {
+          'chart_version': gitlab_install_chart_version | default(''),
+          'existing_cr': gitlab_install_object_existing_cr,
+          'connection_secret': gitlab_install_object_connection_lookup.json | default({}),
+          'endpoint': gitlab_install_object_storage_endpoint | default(''),
+          'legacy_port': gitlab_install_object_storage_port | default(9000),
+          'legacy_tls': gitlab_install_object_storage_tls | default(false),
+          'access_key': gitlab_install_object_storage_access_key | default(''),
+          'secret_key': gitlab_install_object_storage_secret_key | default(''),
+          'region': gitlab_install_object_storage_region | default('us-east-1'),
+          'path_style': gitlab_install_object_storage_path_style | default(true),
+          'tls_verify': gitlab_install_object_storage_tls_verify | default(true),
+          'create_buckets': gitlab_install_object_storage_create_buckets | default(false),
+          'buckets': gitlab_install_object_storage_buckets | default({}),
+          'keep_existing': gitlab_install_object_storage_keep_existing | default(false)
+        }
+        | infra.automation_development_office.gitlab_resolve_object_storage
+      }}
+  changed_when: false
+  no_log: true
+
+- name: GitLab object storage | Fail when the S3 connection cannot be used
+  ansible.builtin.fail:
+    msg: >-
+      {{ gitlab_install_object_storage_resolution.reason }}
+      ADO stopped before creating GitLab dependencies. Correct the object storage
+      settings in the GitLab form, then rerun. The installed operator is kept.
+  when: not (gitlab_install_object_storage_resolution.ok | bool)
+
+- name: GitLab object storage | Report the S3 connection
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_object_storage_resolution.reason }}"

@@ -1,0 +1,11 @@
+---
+breaking_changes:
+  - >-
+    gitlab_install - Removed the GitLab-owned MinIO deployment and
+    ``gitlab_install_object_storage_mode``. New chart 10 installs require an
+    existing S3-compatible service. Installed GitLab deployments keep their
+    object storage connection and any previously created MinIO resources.
+minor_changes:
+  - >-
+    gitlab_install - Added S3 endpoint URL, region, path-style, TLS
+    verification, and bucket settings.

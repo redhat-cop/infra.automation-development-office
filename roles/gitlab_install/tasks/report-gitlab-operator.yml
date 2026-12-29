@@ -1,0 +1,23 @@
+---
+# yamllint disable rule:line-length
+# Operator-only run: report the installed operator and the charts it supports.
+# Creates no GitLab application resources.
+
+- name: Ask only for the supported GitLab chart versions
+  ansible.builtin.set_fact:
+    gitlab_install_chart_version: auto
+  changed_when: false
+
+- name: Discover GitLab chart versions from the installed operator
+  ansible.builtin.import_tasks: resolve-gitlab-chart-version.yml
+
+- name: Report the GitLab Operator and supported chart versions
+  ansible.builtin.debug:
+    msg:
+      - "GitLab Operator {{ gitlab_install_operator_version | default('unknown', true) }} is ready in {{ name_space }}."
+      - "Supported chart versions: {{ gitlab_install_chart_supported | join(', ') if gitlab_install_chart_supported else 'not reported' }}."
+      - "Installed GitLab chart: {{ gitlab_install_chart_installed | default('none', true) }}."
+      - "No GitLab application resources were created. Turn off Install Operator Only, complete the GitLab settings, and run again."
+
+- name: Stop after the operator-only run
+  ansible.builtin.meta: end_play

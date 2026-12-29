@@ -1,0 +1,61 @@
+---
+# yamllint disable rule:line-length
+# Choose or validate PostgreSQL before any GitLab dependency is created.
+
+- name: Look up existing GitLab PostgreSQL resources
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/{{ item.path }}/{{ gitlab_install_postgres_name | default('gitlab-postgresql') }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 404]
+    return_content: true
+  loop:
+    - {key: deployment, path: "apis/apps/v1/namespaces/{{ name_space }}/deployments"}
+    - {key: statefulset, path: "apis/apps/v1/namespaces/{{ name_space }}/statefulsets"}
+    - {key: pvc, path: "api/v1/namespaces/{{ name_space }}/persistentvolumeclaims"}
+  loop_control:
+    label: "{{ item.key }}"
+  register: gitlab_install_pg_lookup
+
+- name: Choose the GitLab PostgreSQL configuration
+  ansible.builtin.set_fact:
+    gitlab_install_pg_plan: >-
+      {{
+        {
+          'chart_version': gitlab_install_chart_version,
+          'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
+          'legacy': (gitlab_install_chart9.mode | default('')) == 'legacy',
+          'name': gitlab_install_postgres_name | default('gitlab-postgresql'),
+          'provision': gitlab_install_database_provision | default(true),
+          'image': gitlab_install_postgres_image | default(''),
+          'host': gitlab_install_postgres_host | default(''),
+          'port': gitlab_install_postgres_port | default(5432),
+          'has_password': (gitlab_install_postgres_password | default('') | string | length) > 0,
+          'reset': gitlab_install_postgres_reset_data | default(false),
+          'deployment': gitlab_install_pg_lookup.results[0].json if (gitlab_install_pg_lookup.results[0].status | int) == 200 else {},
+          'statefulset': (gitlab_install_pg_lookup.results[1].status | int) == 200,
+          'pvc': (gitlab_install_pg_lookup.results[2].status | int) == 200
+        }
+        | infra.automation_development_office.gitlab_postgres_plan
+      }}
+  changed_when: false
+
+- name: Check the GitLab PostgreSQL configuration
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_pg_plan.ok | bool
+    fail_msg: "{{ gitlab_install_pg_plan.reason }} ADO stopped before creating GitLab dependencies."
+    success_msg: "{{ gitlab_install_pg_plan.reason }}"
+
+- name: Use the chosen GitLab PostgreSQL settings
+  ansible.builtin.set_fact:
+    gitlab_install_postgres_image: "{{ gitlab_install_pg_plan.image }}"
+    gitlab_install_postgres_host: "{{ gitlab_install_pg_plan.host }}"
+    gitlab_install_postgres_port: "{{ gitlab_install_pg_plan.port | int }}"
+  changed_when: false
+
+- name: Validate the external PostgreSQL version
+  ansible.builtin.import_tasks: check-gitlab-external-postgres.yml
+  when: gitlab_install_pg_plan.mode == 'external'

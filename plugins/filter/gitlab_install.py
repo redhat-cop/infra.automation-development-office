@@ -8,7 +8,12 @@ Helm compatibility is checked separately because spec.chart.values is free-form.
 
 from __future__ import annotations
 
+import base64
+import re
+import urllib.parse
 from typing import Any
+
+import yaml
 
 
 DOCUMENTATION = r"""
@@ -47,17 +52,26 @@ PUBLIC_IMAGE_MARKERS = (
     "quay.io/",
     "ghcr.io/",
     "registry.gitlab.com/",
-    "minio/minio",
     "redis:",
 )
 
 
 def _text(value: Any) -> str:
-    return str(value or "").strip()
+    # "".join drops ansible-core 2.16 str subclasses that yaml.safe_dump rejects.
+    return "".join(str(value or "").strip())
 
 
 def _as_dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+def _plain(value: Any) -> Any:
+    """Copy a value without ansible-core 2.16 str subclasses."""
+    if isinstance(value, dict):
+        return {_text(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return "".join(value) if isinstance(value, str) else value
 
 
 def gitlab_chart_major(version: Any) -> int:
@@ -338,7 +352,12 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
             "minReplicas": replica_count,
             "maxReplicas": replica_count,
         }
-    if gitlab_chart_major(chart_version) < 10 and _text(data.get("postgres_host")):
+    # New chart 9.x installs use the same external dependencies as chart 10.
+    chart9_external = gitlab_chart_major(chart_version) == 9 and _flag(data.get("chart9_external"))
+    if chart9_external:
+        values["global"]["minio"] = {"enabled": False}
+        values["prometheus"] = {"install": False}
+    elif gitlab_chart_major(chart_version) < 10 and _text(data.get("postgres_host")):
         values["postgresql"] = {"install": False}
         values["global"]["psql"] = {
             "host": _text(data.get("postgres_host")),
@@ -347,10 +366,11 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
             "username": _text(data.get("postgres_user")) or "gitlab",
             "password": {"secret": "gitlab-db-secret", "key": "POSTGRES_PASSWORD"},
         }
-    if gitlab_chart_major(chart_version) >= 10:
+    if gitlab_chart_major(chart_version) >= 10 or chart9_external:
         values["postgresql"] = {"install": False}
         values["redis"] = {"install": False}
-        values["minio"] = {"enabled": False}
+        if not chart9_external:
+            values["minio"] = {"enabled": False}
         values["global"]["psql"] = {
             "host": _text(data.get("postgres_host")) or "gitlab-postgresql",
             "port": int(data.get("postgres_port") or 5432),
@@ -358,6 +378,19 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
             "username": _text(data.get("postgres_user")) or "gitlab",
             "password": {"secret": "gitlab-db-secret", "key": "POSTGRES_PASSWORD"},
         }
+        existing = _as_dict(data.get("existing_cr"))
+        kept = _as_dict(_as_dict(_as_dict(_as_dict(existing.get("spec")).get("chart")).get("values")).get("global"))
+        if existing:
+            # An installed GitLab keeps its root password reference and database
+            # settings. Without a reference, the chart's generated Secret stays in use.
+            if _as_dict(kept.get("initialRootPassword")):
+                values["global"]["initialRootPassword"] = _plain(kept["initialRootPassword"])
+            values["global"]["psql"].update(_plain(_as_dict(kept.get("psql"))))
+        else:
+            values["global"]["initialRootPassword"] = {
+                "secret": "gitlab-root-password-secret",
+                "key": "password",
+            }
         redis_values = {
             "host": _text(data.get("redis_host")) or "gitlab-redis",
             "port": int(data.get("redis_port") or 6379),
@@ -368,10 +401,19 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
                 "key": "password",
             }
         values["global"]["redis"] = redis_values
+        refs = _as_dict(data.get("object_storage_refs"))
+
+        def ref(name, secret, key):
+            kept = _as_dict(refs.get(name))
+            return {
+                "secret": _text(kept.get("secret")) or secret,
+                "key": _text(kept.get("key")) or key,
+            }
+
         values["global"]["appConfig"] = {
             "object_store": {
                 "enabled": True,
-                "connection": {"secret": "gitlab-object-storage", "key": "connection"},
+                "connection": ref("connection", "gitlab-object-storage", "connection"),
             },
             "artifacts": {"bucket": buckets["artifacts"]},
             "lfs": {"bucket": buckets["lfs"]},
@@ -381,12 +423,12 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
         }
         values["global"]["registry"] = {"bucket": buckets["registry"]}
         values["registry"] = {
-            "storage": {"secret": "gitlab-registry-storage", "key": "config"}
+            "storage": ref("registry", "gitlab-registry-storage", "config")
         }
         values["gitlab"]["toolbox"] = {
             "backups": {
                 "objectStorage": {
-                    "config": {"secret": "gitlab-backup-storage", "key": "config"}
+                    "config": ref("backup", "gitlab-backup-storage", "config")
                 }
             }
         }
@@ -414,6 +456,188 @@ def gitlab_build_cr(params: Any) -> dict[str, Any]:
         "metadata": {"name": "gitlab", "namespace": _text(data.get("namespace")) or "gitlab-system"},
         "spec": spec,
     }
+
+
+def gitlab_chart9_dependencies(params: Any) -> dict[str, Any]:
+    """Choose dependencies for a chart older than 10 before anything is created.
+
+    mode "external": PostgreSQL, Redis, and S3 outside the chart, as for chart 10.
+    mode "legacy": keep the values of a GitLab installed by an earlier release.
+    """
+    data = _as_dict(params)
+    version = _text(data.get("chart_version"))
+    existing = _as_dict(data.get("existing_cr"))
+    def out(mode, reason):
+        return {"ok": bool(mode), "mode": mode, "reason": reason}
+
+    if existing:
+        if gitlab_existing_cr_facts(existing)["object_store_enabled"] != "true":
+            if _text(data.get("endpoint")):
+                return out("", (
+                    f"Existing GitLab chart {version} uses the chart-bundled MinIO. Moving "
+                    "it to external S3 requires a migration. ADO does not migrate GitLab "
+                    "data automatically. Clear the GitLab S3 settings to keep it."
+                ))
+            return out("legacy", f"Keeping the dependencies of installed GitLab chart {version}.")
+    elif gitlab_chart_major(version) < 9:
+        return out("", (
+            f"GitLab chart {version} is older than the charts ADO installs. "
+            "ADO installs chart 9.x and newer. Choose a newer chart or operator version."
+        ))
+    elif _flag(data.get("bundled_postgresql")):
+        return out("", (
+            f"New GitLab chart {version} installs do not use the chart-bundled PostgreSQL. "
+            "Set gitlab_install_enable_postgresql to false."
+        ))
+
+    return out("external", (
+        f"GitLab chart {version} uses PostgreSQL, Redis, and S3 storage outside the chart. "
+        "The chart-bundled PostgreSQL, Redis, MinIO, and Prometheus are disabled."
+    ))
+
+
+# Source: https://docs.gitlab.com/install/requirements/#postgresql
+# Chart major -> (GitLab major, minimum PostgreSQL, maximum PostgreSQL major, default image).
+# Red Hat publishes no PostgreSQL 17 image. GitLab supports external PostgreSQL 18
+# from 19.0 (https://docs.gitlab.com/update/deprecations/#support-for-postgresql-17).
+POSTGRES_SUPPORT = {
+    9: (18, (16, 5), 17, "registry.redhat.io/rhel9/postgresql-16:9.9-1798090327"),
+    10: (19, (17, 0), 18, "registry.redhat.io/rhel9/postgresql-18:9.9-1798088098"),
+}
+# Earlier default. Configurations that still carry it get the automatic choice.
+LEGACY_POSTGRES_IMAGE = "registry.redhat.io/rhel9/postgresql-15:latest"
+
+
+def _postgres_range(support):
+    _, (major, minor), maximum, _ = support
+    low = f"{major}.{minor}" if minor else f"{major}.x"
+    return f"PostgreSQL {low} through {maximum}.x"
+
+
+def gitlab_postgres_image_version(image: Any) -> int:
+    """Return the PostgreSQL major version named by an image, or 0."""
+    text = _text(image).lower().split("@", 1)[0]
+    name, _, tag = text.rsplit("/", 1)[-1].partition(":")
+    match = re.search(r"postgres(?:ql)?[-_]?v?(1[0-9])(?:\D|$)", name)
+    if not match and "postgres" in name:
+        match = re.match(r"v?(1[0-9])(?:\D|$)", tag)
+    return int(match.group(1)) if match else 0
+
+
+def gitlab_postgres_version_check(server_version: Any, chart_version: Any) -> dict[str, Any]:
+    """Check a server_version_num value, such as 170004, against the chart."""
+    chart = _text(chart_version)
+    support = POSTGRES_SUPPORT.get(gitlab_chart_major(chart))
+    text = _text(server_version)
+    if not text.isdigit():
+        return {"ok": False, "reason": "Could not read the external PostgreSQL server version."}
+    number = int(text)
+    major, minor = number // 10000, number % 10000
+    if not support:
+        return {"ok": True, "reason": (
+            f"External PostgreSQL is {major}.{minor}. ADO has no verified PostgreSQL "
+            f"range for chart {chart}, so confirm compatibility in the GitLab requirements."
+        )}
+    gitlab, minimum, maximum, _ = support
+    if (major, minor) < minimum or major > maximum:
+        return {"ok": False, "reason": (
+            f"External PostgreSQL is {major}.{minor}, but GitLab {gitlab}.x (chart {chart}) "
+            f"supports {_postgres_range(support)}. Provide a compatible server. "
+            "ADO does not upgrade or migrate databases."
+        )}
+    return {"ok": True, "reason": f"External PostgreSQL {major}.{minor} is supported by GitLab {gitlab}.x."}
+
+
+def gitlab_postgres_plan(params: Any) -> dict[str, Any]:
+    """Choose the GitLab PostgreSQL image or external endpoint before creating anything.
+
+    mode "create": new managed database. mode "keep": leave the existing database alone.
+    mode "external": validate and connect an external server.
+    """
+    data = _as_dict(params)
+    chart = _text(data.get("chart_version"))
+    support = POSTGRES_SUPPORT.get(gitlab_chart_major(chart))
+    existing = _as_dict(data.get("existing_cr"))
+    name = _text(data.get("name")) or "gitlab-postgresql"
+    managed = _flag(data.get("provision"), True)
+    requested = _text(data.get("image"))
+    if requested == LEGACY_POSTGRES_IMAGE:
+        requested = ""
+    default_image = support[3] if support else ""
+    host = _text(data.get("host"))
+    port = int(_text(data.get("port")) or 5432)
+    match = re.fullmatch(r"([^:]+):([0-9]+)", host)
+    if match:
+        host, port = match.group(1), int(match.group(2))
+    current = gitlab_existing_cr_facts(existing)["postgres_host"]
+    keep_note = "ADO does not upgrade or migrate databases."
+
+    def out(mode, reason, image=""):
+        return {"ok": bool(mode), "mode": mode, "reason": reason, "image": image,
+                "host": host, "port": port}
+
+    def incompatible(image):
+        version = gitlab_postgres_image_version(image)
+        return bool(support and version and not support[1][0] <= version <= support[2])
+
+    if _flag(data.get("legacy")):
+        # Installs from earlier releases keep their previous behavior.
+        pass
+    elif current and managed and current != name:
+        return out("", f"Existing GitLab uses PostgreSQL at {current}. Set "
+                       f"gitlab_install_postgres_host to that server. {keep_note}")
+    elif current and not managed and host != current:
+        return out("", f"Existing GitLab uses PostgreSQL at {current}. The requested value "
+                       f"{host or '(empty)'} requires a migration. {keep_note}")
+
+    if not managed and not _flag(data.get("legacy")):
+        image = requested or default_image or POSTGRES_SUPPORT[10][3]
+        if existing:
+            return out("keep", f"Keeping the existing PostgreSQL connection to {current or host}.", image)
+        if not host or not _flag(data.get("has_password")):
+            return out("", "External PostgreSQL needs gitlab_install_postgres_host and "
+                           "gitlab_install_postgres_password.")
+        return out("external", f"Checking external PostgreSQL at {host}:{port}.", image)
+
+    deployment = _as_dict(data.get("deployment"))
+    pod = _as_dict(_as_dict(_as_dict(deployment.get("spec")).get("template")).get("spec"))
+    containers = [_as_dict(c) for c in pod.get("containers") or []]
+    running = next((_text(c.get("image")) for c in containers if c.get("name") == "postgres"),
+                   _text(containers[0].get("image")) if containers else "")
+    reset = _flag(data.get("reset")) and not _flag(data.get("statefulset"))
+
+    if _flag(data.get("statefulset")):
+        return out("keep", f"Keeping the existing PostgreSQL StatefulSet {name}.",
+                   requested or LEGACY_POSTGRES_IMAGE)
+    if deployment and not reset:
+        if requested and requested != running:
+            return out("", f"PostgreSQL {name} already runs {running}, but {requested} was "
+                           f"requested. Clear gitlab_install_postgres_image to keep it. {keep_note}")
+        if incompatible(running) and not existing:
+            return out("", f"Existing PostgreSQL {name} runs {running}, but chart {chart} "
+                           f"supports {_postgres_range(support)}. {keep_note}")
+        note = (f" Chart {chart} supports {_postgres_range(support)}; plan a manual upgrade."
+                if incompatible(running) else "")
+        return out("keep", f"Keeping the existing PostgreSQL {name} ({running}).{note}",
+                   running or LEGACY_POSTGRES_IMAGE)
+    if _flag(data.get("legacy")):
+        return out("create", "Using the earlier PostgreSQL settings.", requested or LEGACY_POSTGRES_IMAGE)
+    if _flag(data.get("pvc")) and not reset and not requested:
+        return out("", f"PVC {name} exists without a PostgreSQL Deployment, so ADO cannot tell "
+                       "which version wrote its data. Set gitlab_install_postgres_image to an "
+                       f"image of that same version. {keep_note}")
+    image = requested or default_image
+    if not image:
+        return out("", f"ADO has no verified PostgreSQL default for chart {chart}. Set "
+                       "gitlab_install_postgres_image to a version that chart supports.")
+    if incompatible(image):
+        return out("", f"PostgreSQL image {image} is not compatible with GitLab {support[0]}.x "
+                       f"(chart {chart}), which supports {_postgres_range(support)}. Clear "
+                       "gitlab_install_postgres_image to use the ADO default.")
+    if not gitlab_postgres_image_version(image):
+        return out("create", f"Using {image}. ADO could not read its PostgreSQL version; "
+                             f"confirm it is {_postgres_range(support) if support else 'supported'}.", image)
+    return out("create", f"Creating PostgreSQL {gitlab_postgres_image_version(image)} for chart {chart}.", image)
 
 
 def gitlab_sanitize_pod_status(pods: Any) -> list[dict[str, str]]:
@@ -463,36 +687,297 @@ def gitlab_existing_cr_facts(existing: Any) -> dict[str, str]:
     }
 
 
-def gitlab_infer_object_storage_mode(
-    requested: Any,
-    existing_cr: Any = False,
-    dedicated_deploy_exists: Any = False,
-) -> dict[str, Any]:
-    mode = _text(requested).lower()
-    if mode in {"dedicated", "external"}:
-        return {"ok": True, "mode": mode, "reason": f"Object storage mode is {mode}."}
-    if bool(dedicated_deploy_exists):
-        return {
-            "ok": True,
-            "mode": "dedicated",
-            "reason": "Existing dedicated GitLab object storage is preserved.",
-        }
-    if bool(existing_cr):
-        return {
-            "ok": True,
-            "mode": "external",
-            "reason": (
-                "Existing GitLab is present and no dedicated gitlab-object-storage "
-                "Deployment was found. Existing S3-compatible storage is preserved."
-            ),
-        }
+OBJECT_STORAGE_REQUIRED = (
+    "GitLab chart 10.x needs object storage from an existing S3-compatible service. "
+    "A persistent volume StorageClass does not replace S3, and GitLab does not deploy "
+    "an object storage service."
+)
+BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+
+
+def _flag(value: Any, default: bool = False) -> bool:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _secret_text(secret: Any, key: str) -> str:
+    encoded = _text(_as_dict(_as_dict(secret).get("data")).get(key))
+    if not encoded:
+        return ""
+    try:
+        return base64.b64decode(encoded).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+
+
+def _load_yaml(text: str) -> dict:
+    try:
+        return _as_dict(yaml.safe_load(text)) if text else {}
+    except yaml.YAMLError:
+        return {}
+
+
+def gitlab_s3_endpoint(endpoint: Any, legacy_port: Any = "", legacy_tls: Any = False) -> str:
+    """Return scheme://host[:port], or "" when the value is not a usable S3 URL.
+
+    A bare host is accepted only for older configurations that kept the port
+    and TLS choice in separate variables.
+    """
+    text = _text(endpoint).rstrip("/")
+    if not text:
+        return ""
+    if "://" not in text:
+        port = _text(legacy_port)
+        if not port:
+            return ""
+        if not re.search(r":[0-9]+$", text):
+            text = f"{text}:{port}"
+        text = ("https://" if _flag(legacy_tls) else "http://") + text
+    try:
+        parsed = urllib.parse.urlparse(text)
+        port_number = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    if parsed.path or parsed.query or parsed.fragment or parsed.username:
+        return ""
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    default_port = 443 if parsed.scheme == "https" else 80
+    suffix = f":{port_number}" if port_number and port_number != default_port else ""
+    return f"{parsed.scheme}://{host}{suffix}"
+
+
+def gitlab_existing_object_storage(existing: Any) -> dict[str, Any]:
+    """Buckets and Secret references recorded in an existing GitLab CR."""
+    chart = _as_dict(_as_dict(_as_dict(existing).get("spec")).get("chart"))
+    values = _as_dict(chart.get("values"))
+    global_values = _as_dict(values.get("global"))
+    app_config = _as_dict(global_values.get("appConfig"))
+    buckets = {}
+    for key in ("artifacts", "lfs", "uploads", "packages", "backups"):
+        buckets[key] = _text(_as_dict(app_config.get(key)).get("bucket"))
+    buckets["tmp"] = _text(_as_dict(app_config.get("backups")).get("tmpBucket"))
+    buckets["registry"] = _text(_as_dict(global_values.get("registry")).get("bucket"))
+    toolbox = _as_dict(_as_dict(values.get("gitlab")).get("toolbox"))
+    backup = _as_dict(_as_dict(toolbox.get("backups")).get("objectStorage"))
+    refs = {
+        "connection": _as_dict(_as_dict(app_config.get("object_store")).get("connection")),
+        "registry": _as_dict(_as_dict(values.get("registry")).get("storage")),
+        "backup": _as_dict(backup.get("config")),
+    }
     return {
+        "buckets": {key: value for key, value in buckets.items() if value},
+        "refs": {
+            name: {"secret": _text(ref.get("secret")), "key": _text(ref.get("key"))}
+            for name, ref in refs.items()
+            if _text(ref.get("secret"))
+        },
+    }
+
+
+def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
+    """Decide how GitLab connects to existing S3-compatible storage.
+
+    action is "configure" (write connection Secrets) or "preserve" (keep the
+    connection an installed GitLab already uses).
+    """
+    data = _as_dict(params)
+    existing_cr = _as_dict(data.get("existing_cr"))
+    installed = gitlab_existing_object_storage(existing_cr)
+    refs = installed["refs"]
+    requested_buckets = {
+        key: _text(value)
+        for key, value in _as_dict(data.get("buckets")).items()
+        if key in CHART10_BUCKETS and _text(value)
+    }
+    result = {
         "ok": False,
-        "mode": "",
-        "reason": (
-            "New chart 10 installs need gitlab_install_object_storage_mode set to "
-            "dedicated or external."
-        ),
+        "action": "",
+        "reason": "",
+        "endpoint": "",
+        "access_key": "",
+        "secret_key": "",
+        "region": _text(data.get("region")) or "us-east-1",
+        "path_style": _flag(data.get("path_style"), True),
+        "tls_verify": _flag(data.get("tls_verify"), True),
+        "create_buckets": _flag(data.get("create_buckets")),
+        "buckets": gitlab_required_buckets({**installed["buckets"], **requested_buckets}),
+        "refs": refs,
+    }
+
+    def fail(reason: str) -> dict[str, Any]:
+        return {**result, "ok": False, "reason": reason, "access_key": "", "secret_key": ""}
+
+    invalid = [name for name in requested_buckets.values() if not BUCKET_NAME.match(name)]
+    if invalid:
+        return fail(
+            f"Invalid S3 bucket name: {', '.join(invalid)}. Use 3-63 lowercase letters, "
+            "digits, dots, or hyphens."
+        )
+
+    keep_existing = _flag(data.get("keep_existing"))
+    if keep_existing:
+        raw_endpoint = endpoint = access = secret = ""
+        requested_buckets = {}
+        result["buckets"] = gitlab_required_buckets(installed["buckets"])
+    else:
+        raw_endpoint = _text(data.get("endpoint"))
+        endpoint = gitlab_s3_endpoint(
+            raw_endpoint, data.get("legacy_port"), data.get("legacy_tls")
+        )
+        access = _text(data.get("access_key"))
+        secret = _text(data.get("secret_key"))
+        if raw_endpoint and not endpoint:
+            return fail(
+                f"S3 endpoint '{raw_endpoint}' is not valid. Use a full URL such as "
+                "https://s3.example.com or http://s3.example.com:9000."
+            )
+
+    connection_ref = refs.get("connection") or {
+        "secret": "gitlab-object-storage",
+        "key": "connection",
+    }
+    current_text = _secret_text(data.get("connection_secret"), connection_ref["key"])
+    if existing_cr and current_text:
+        current = _load_yaml(current_text)
+        current_raw = _text(current.get("endpoint"))
+        current_endpoint = gitlab_s3_endpoint(current_raw) or current_raw
+        # Older releases ignored the scheme and appended a separate port.
+        legacy_endpoint = ""
+        if raw_endpoint:
+            legacy_endpoint = gitlab_s3_endpoint(
+                raw_endpoint.split("://", 1)[-1], data.get("legacy_port"), data.get("legacy_tls")
+            )
+        if endpoint and endpoint != current_endpoint and legacy_endpoint != current_endpoint:
+            return fail(
+                f"Existing GitLab object storage endpoint is {current_raw or 'unset'}. "
+                f"The requested value {endpoint} requires a migration. ADO does not "
+                "migrate GitLab data automatically. Leave the S3 settings empty to keep "
+                "the installed connection."
+            )
+        for key, name in requested_buckets.items():
+            # Older installs left buckets unset and used the chart defaults.
+            old = installed["buckets"].get(key) or CHART10_BUCKETS[key]
+            if old and old != name:
+                return fail(
+                    f"Existing GitLab {key} bucket is {old}. The requested value {name} "
+                    "requires a migration. ADO does not migrate GitLab data automatically."
+                )
+        return {
+            **result,
+            "ok": True,
+            "action": "preserve",
+            "reason": (
+                f"Keeping the installed GitLab object storage connection "
+                f"({current_raw or connection_ref['secret']})."
+            ),
+            "endpoint": current_endpoint,
+            "access_key": _text(current.get("aws_access_key_id")),
+            "secret_key": _text(current.get("aws_secret_access_key")),
+            "region": _text(current.get("region")) or "us-east-1",
+            "path_style": _flag(current.get("path_style"), True),
+        }
+    if existing_cr and "connection" in refs:
+        return fail(
+            f"Existing GitLab uses object storage Secret {connection_ref['secret']}, "
+            "which could not be read. Restore that Secret, then rerun."
+        )
+
+    if keep_existing:
+        return fail(
+            "GitLab is set to keep the object storage of an installed GitLab, but no "
+            "installed GitLab with object storage was found. "
+            f"{OBJECT_STORAGE_REQUIRED} Turn off that option and enter S3 settings."
+        )
+
+    missing = [
+        label
+        for label, value in (
+            ("endpoint URL", endpoint),
+            ("access key", access),
+            ("secret key", secret),
+        )
+        if not value
+    ]
+    if missing:
+        chart = _text(data.get("chart_version"))
+        required = OBJECT_STORAGE_REQUIRED
+        if 0 < gitlab_chart_major(chart) < 10:
+            required = (
+                f"GitLab chart {chart} needs object storage from an existing S3-compatible "
+                "service. ADO does not use the chart-bundled MinIO, and GitLab does not "
+                "deploy an object storage service."
+            )
+        elif chart:
+            required = f"Resolved GitLab chart {chart}. {OBJECT_STORAGE_REQUIRED}"
+        return fail(
+            f"{required} Missing: {', '.join(missing)}. "
+            "Set gitlab_install_object_storage_endpoint, "
+            "gitlab_install_object_storage_access_key, and "
+            "gitlab_install_object_storage_secret_key."
+        )
+    return {
+        **result,
+        "ok": True,
+        "action": "configure",
+        "reason": f"GitLab will use existing S3-compatible storage at {endpoint}.",
+        "endpoint": endpoint,
+        "access_key": access,
+        "secret_key": secret,
+        "refs": {},
+    }
+
+
+def gitlab_object_storage_secrets(connection: Any) -> dict[str, str]:
+    """Render the Rails, registry, and backup connection documents."""
+    data = _as_dict(connection)
+    endpoint = _text(data.get("endpoint"))
+    host = endpoint.split("://", 1)[-1]
+    access = _text(data.get("access_key"))
+    secret = _text(data.get("secret_key"))
+    region = _text(data.get("region")) or "us-east-1"
+    path_style = _flag(data.get("path_style"), True)
+    bucket = gitlab_required_buckets(data.get("buckets"))["registry"]
+    rails = {
+        "provider": "AWS",
+        "region": region,
+        "aws_access_key_id": access,
+        "aws_secret_access_key": secret,
+        "endpoint": endpoint,
+        "path_style": path_style,
+    }
+    registry = {
+        "s3": {
+            "v4auth": True,
+            "region": region,
+            "bucket": bucket,
+            "accesskey": access,
+            "secretkey": secret,
+            "regionendpoint": endpoint,
+            "pathstyle": path_style,
+        }
+    }
+    backup = [
+        "[default]",
+        f"access_key = {access}",
+        f"secret_key = {secret}",
+        f"bucket_location = {region}",
+        f"host_base = {host}",
+        f"host_bucket = {host if path_style else '%(bucket)s.' + host}",
+        f"use_https = {endpoint.startswith('https://')}",
+    ]
+    if not _flag(data.get("tls_verify"), True):
+        backup.append("check_ssl_certificate = False")
+    return {
+        "connection": yaml.safe_dump(rails, sort_keys=False),
+        "registry": yaml.safe_dump(registry, sort_keys=False),
+        "backup": "\n".join(backup) + "\n",
     }
 
 
@@ -531,8 +1016,14 @@ class FilterModule:
             "gitlab_tls_route_plan": gitlab_tls_route_plan,
             "gitlab_validate_chart_values": gitlab_validate_chart_values,
             "gitlab_build_cr": gitlab_build_cr,
+            "gitlab_chart9_dependencies": gitlab_chart9_dependencies,
+            "gitlab_postgres_plan": gitlab_postgres_plan,
+            "gitlab_postgres_version_check": gitlab_postgres_version_check,
             "gitlab_sanitize_pod_status": gitlab_sanitize_pod_status,
             "gitlab_existing_cr_facts": gitlab_existing_cr_facts,
-            "gitlab_infer_object_storage_mode": gitlab_infer_object_storage_mode,
+            "gitlab_s3_endpoint": gitlab_s3_endpoint,
+            "gitlab_existing_object_storage": gitlab_existing_object_storage,
+            "gitlab_resolve_object_storage": gitlab_resolve_object_storage,
+            "gitlab_object_storage_secrets": gitlab_object_storage_secrets,
             "gitlab_existing_migration_conflict": gitlab_existing_migration_conflict,
         }

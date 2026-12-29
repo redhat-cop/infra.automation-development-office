@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -22,6 +23,17 @@ ANSIBLE_VERSIONS = [
     "/tmp/ado-ansible-2217/bin/ansible-playbook",
 ]
 pytestmark = pytest.mark.skipif(not ANSIBLE, reason="ansible-playbook not installed")
+
+S3_VARS = (
+    "    gitlab_install_object_storage_endpoint: https://s3.example.test\n"
+    "    gitlab_install_object_storage_access_key: test-access\n"
+    "    gitlab_install_object_storage_secret_key: test-s3-secret"
+)
+
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
 
 CRD = {
     "apiVersion": "apiextensions.k8s.io/v1",
@@ -128,6 +140,10 @@ class Cluster(BaseHTTPRequestHandler):
                                     "storageClass": "ocs-storagecluster-ceph-rbd",
                                     "psql": {"host": "gitlab-postgresql"},
                                     "redis": {"host": "gitlab-redis"},
+                                    "appConfig": {"object_store": {
+                                        "enabled": True,
+                                        "connection": {"secret": "gitlab-object-storage", "key": "connection"},
+                                    }},
                                 }
                             },
                         }
@@ -136,15 +152,12 @@ class Cluster(BaseHTTPRequestHandler):
                 return
             self._send(404, {"kind": "Status", "code": 404})
             return
-        if path.endswith("/deployments/gitlab-object-storage"):
-            if self.scenario == "existing":
-                self._send(200, {
-                    "apiVersion": "apps/v1",
-                    "kind": "Deployment",
-                    "metadata": {"name": "gitlab-object-storage"},
-                })
-                return
-            self._send(404, {"kind": "Status", "code": 404})
+        if path.endswith("/secrets/gitlab-object-storage") and self.scenario == "existing":
+            connection = (
+                "provider: AWS\naws_access_key_id: old\naws_secret_access_key: old-s3-secret\n"
+                "endpoint: http://gitlab-object-storage:9000\n"
+            )
+            self._send(200, {"kind": "Secret", "data": {"connection": b64(connection)}})
             return
         if path.endswith("/storageclasses") or path.endswith("/storageclasses/"):
             provisioner = "nfs.csi.k8s.io" if self.scenario == "nfs" else "openshift-storage.rbd.csi.ceph.com"
@@ -218,7 +231,7 @@ def run_contract(tmp_path: Path, api: str, scenario: str, extra_vars: str, ansib
             "  tasks:",
             "    - ansible.builtin.import_tasks: " + str(TASKS),
             "    - ansible.builtin.debug:",
-            "        msg: \"{{ gitlab_install_object_storage_mode }} {{ gitlab_install_storage_class }}\"",
+            "        msg: \"{{ gitlab_install_object_storage_resolution.action }} {{ gitlab_install_storage_class }}\"",
             "",
         ]),
         encoding="utf-8",
@@ -258,38 +271,40 @@ def test_new_install_requires_object_storage(tmp_path: Path, cluster, ansible: s
         tmp_path,
         cluster,
         "fresh",
-        "    gitlab_install_object_storage_mode: ''\n    gitlab_install_storage_class: cluster-default",
+        "    gitlab_install_storage_class: cluster-default",
         ansible,
     )
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "dedicated or external" in (result.stdout + result.stderr)
+    assert "does not replace S3" in (result.stdout + result.stderr)
 
 
 @pytest.mark.parametrize("ansible", ANSIBLE_VERSIONS)
-def test_new_install_accepts_dedicated_storage(tmp_path: Path, cluster, ansible: str):
+def test_new_install_accepts_existing_s3(tmp_path: Path, cluster, ansible: str):
     result = run_contract(
         tmp_path,
         cluster,
         "fresh",
-        "    gitlab_install_object_storage_mode: dedicated",
+        S3_VARS,
         ansible,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "dedicated" in result.stdout
+    assert "configure" in result.stdout
+    assert "test-s3-secret" not in result.stdout
     assert "cluster-default" in result.stdout
 
 
 @pytest.mark.parametrize("ansible", ANSIBLE_VERSIONS)
-def test_existing_install_preserves_dedicated_storage(tmp_path: Path, cluster, ansible: str):
+def test_existing_install_preserves_legacy_storage(tmp_path: Path, cluster, ansible: str):
     result = run_contract(
         tmp_path,
         cluster,
         "existing",
-        "    gitlab_install_object_storage_mode: ''\n    gitlab_install_chart_version: '10.6.5'",
+        "    gitlab_install_chart_version: '10.6.5'",
         ansible,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "dedicated" in result.stdout
+    assert "preserve" in result.stdout
+    assert "old-s3-secret" not in result.stdout
     assert "ocs-storagecluster-ceph-rbd" in result.stdout
 
 
@@ -298,7 +313,7 @@ def test_existing_install_rejects_chart_upgrade(tmp_path: Path, cluster):
         tmp_path,
         cluster,
         "existing",
-        "    gitlab_install_object_storage_mode: dedicated\n    gitlab_install_chart_version: '10.7.0'",
+        "    gitlab_install_chart_version: '10.7.0'",
     )
     combined = result.stdout + result.stderr
     assert result.returncode != 0, combined
@@ -310,7 +325,7 @@ def test_nfs_storage_class_is_rejected_for_gitaly(tmp_path: Path, cluster):
         tmp_path,
         cluster,
         "nfs",
-        "    gitlab_install_object_storage_mode: dedicated",
+        S3_VARS,
     )
     combined = result.stdout + result.stderr
     assert result.returncode != 0, combined

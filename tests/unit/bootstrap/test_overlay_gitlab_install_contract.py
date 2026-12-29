@@ -47,15 +47,22 @@ def run_overlay(tmp_path: Path, gitlab: dict, connectivity: str = "connected"):
     return data, vault_text
 
 
-def test_dedicated_object_storage_and_edge_tls(tmp_path: Path) -> None:
+def test_retired_dedicated_mode_is_dropped(tmp_path: Path) -> None:
     data, vault_text = run_overlay(tmp_path, {
         "hostname": "gitlab.apps.example.test",
         "root_password": "unit-test-password",
         "object_storage_mode": "dedicated",
+        "object_storage_image": "example.test/minio:1",
+        "object_storage_storage_size": "20Gi",
         "tls_mode": "edge",
         "storage_size": "50Gi",
     })
-    assert data["gitlab_install_object_storage_mode"] == "dedicated"
+    text = json.dumps(data)
+    for retired in ("object_storage_mode", "object_storage_image", "object_storage_storage_size"):
+        assert retired not in text
+    assert data["gitlab_install_object_storage_endpoint"] == ""
+    assert data["gitlab_install_object_storage_keep_existing"] is True
+    assert data["gitlab_install_object_storage_create_buckets"] is False
     assert data["gitlab_install_tls_mode"] == "edge"
     assert data["gitlab_install_storage_size"] == "50Gi"
     assert data["gitlab_install_recover_stuck_pods"] is False
@@ -75,12 +82,30 @@ def test_external_s3_secrets_go_to_vault(tmp_path: Path) -> None:
         "tls_issuer_name": "apps-issuer",
         "tls_issuer_kind": "ClusterIssuer",
     })
-    assert data["gitlab_install_object_storage_mode"] == "external"
-    assert data["gitlab_install_object_storage_endpoint"] == "s3.example.test"
+    assert "gitlab_install_object_storage_mode" not in data
+    assert data["gitlab_install_object_storage_endpoint"] == "http://s3.example.test:9000"
+    assert data["gitlab_install_object_storage_create_buckets"] is True
     assert data["gitlab_install_tls_issuer_name"] == "apps-issuer"
     assert "s3-secret" in vault_text
     assert "AKIAEXAMPLE" in vault_text
     assert "s3-secret" not in json.dumps(data)
+
+
+def test_s3_connection_settings_are_generated(tmp_path: Path) -> None:
+    data, _vault = run_overlay(tmp_path, {
+        "hostname": "gitlab.apps.example.test",
+        "root_password": "unit-test-password",
+        "object_storage_endpoint": "https://s3.example.test",
+        "object_storage_region": "eu-west-1",
+        "object_storage_tls_verify": False,
+        "object_storage_path_style": False,
+        "object_storage_buckets": {"lfs": "corp-lfs", "tmp": ""},
+    })
+    assert data["gitlab_install_object_storage_endpoint"] == "https://s3.example.test"
+    assert data["gitlab_install_object_storage_region"] == "eu-west-1"
+    assert data["gitlab_install_object_storage_tls_verify"] is False
+    assert data["gitlab_install_object_storage_path_style"] is False
+    assert data["gitlab_install_object_storage_buckets"] == {"lfs": "corp-lfs"}
 
 
 def test_disconnected_flag_is_generated(tmp_path: Path) -> None:

@@ -72,21 +72,50 @@
           }}
         gitlab_install_tls_mode: >-
           {{ gitlab_install_tls_mode | default(tls_mode) | default('edge') }}
-        gitlab_install_object_storage_mode: >-
-          {{
-            gitlab_install_object_storage_mode
-            | default(object_storage_mode)
-            | default('')
-          }}
         gitlab_install_redis_provision: >-
           {{ gitlab_install_redis_provision | default(true) }}
         gitlab_install_recover_stuck_pods: >-
           {{ gitlab_install_recover_stuck_pods | default(false) }}
-  roles:
-    - role: infra.automation_development_office.ocp_namespace
-    - role: infra.automation_development_office.ocp_operatorgroups
-    - role: infra.automation_development_office.ocp_operator_subscription
-    - role: infra.automation_development_office.ocp_wait_operator
-    - role: infra.automation_development_office.gitlab_install
-    - role: infra.automation_development_office.ocp_wait_pods
-    - role: infra.automation_development_office.ocp_routes
+    - name: ADO | Choose the GitLab Operator version
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.gitlab_install
+        tasks_from: resolve-gitlab-olm-operator.yml
+      when: (state | default('present')) == 'present'
+  # include_role, because Ansible runs a repeated entry in roles: only once.
+  tasks:
+    - name: ADO | Create the GitLab namespace
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_namespace
+    - name: ADO | Create the GitLab OperatorGroup
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operatorgroups
+      when: (gitlab_install_operator_plan.action | default('default')) != 'preserve'
+    # Latest uses the shared role. Pinned and existing operators skip it.
+    - name: ADO | Subscribe to the latest GitLab Operator
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operator_subscription
+      when: (gitlab_install_operator_plan.action | default('default')) == 'default'
+    - name: ADO | Install the pinned GitLab Operator
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.gitlab_install
+        tasks_from: install-gitlab-olm-operator.yml
+      when: (gitlab_install_operator_plan.action | default('default')) == 'pin'
+    - name: ADO | Wait for the GitLab Operator
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_wait_operator
+    - name: ADO | Report the operator and stop an operator-only run
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.gitlab_install
+        tasks_from: report-gitlab-operator.yml
+      when:
+        - (state | default('present')) == 'present'
+        - gitlab_install_operator_only | default(false) | bool
+    - name: ADO | Install GitLab
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.gitlab_install
+    - name: ADO | Wait for GitLab pods
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_wait_pods
+    - name: ADO | Show GitLab Routes
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_routes

@@ -130,7 +130,7 @@
     msg: >-
       GitLab needs a StorageClass for persistent data. Discover storage classes
       in Preflight or set gitlab_install_storage_class. ADO does not store
-      GitLab repositories, PostgreSQL, Redis, or object storage on emptyDir.
+      GitLab repositories, PostgreSQL, or Redis on emptyDir.
   when: (gitlab_install_storage_class | default('') | string | trim | length) == 0
 
 - name: Validate the selected storage class for Gitaly
@@ -171,18 +171,34 @@
       gitlab_install_tls_mode must be edge, cert_manager, existing_secret, or manual.
   when: gitlab_install_tls_mode not in ['edge', 'cert_manager', 'existing_secret', 'manual']
 
-- name: Look up existing dedicated GitLab object storage
-  ansible.builtin.uri:
-    url: "{{ gitlab_install_api_host }}/apis/apps/v1/namespaces/{{ name_space }}/deployments/gitlab-object-storage"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ gitlab_install_api_token }}"
-    validate_certs: "{{ gitlab_install_validate_certs }}"
-    status_code: [200, 404]
-    return_content: true
-  register: gitlab_install_existing_object_deploy
-  failed_when: false
-  no_log: true
+- name: Choose dependencies for GitLab chart 9.x
+  when: >-
+    (gitlab_install_chart_version | default('0') | string
+      | infra.automation_development_office.gitlab_chart_major | int) < 10
+  block:
+    - name: Resolve GitLab chart 9.x dependencies
+      ansible.builtin.set_fact:
+        gitlab_install_chart9: >-
+          {{
+            {
+              'chart_version': gitlab_install_chart_version,
+              'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
+              'endpoint': gitlab_install_object_storage_endpoint | default(''),
+              'bundled_postgresql': gitlab_install_enable_postgresql | default(false)
+            }
+            | infra.automation_development_office.gitlab_chart9_dependencies
+          }}
+      changed_when: false
+
+    - name: Check GitLab chart 9.x dependencies
+      ansible.builtin.assert:
+        that:
+          - gitlab_install_chart9.ok | bool
+        fail_msg: "{{ gitlab_install_chart9.reason }}"
+        success_msg: "{{ gitlab_install_chart9.reason }}"
+
+- name: Resolve the GitLab S3 object storage connection
+  ansible.builtin.import_tasks: resolve-gitlab-object-storage.yml
   when: >-
     (
       gitlab_install_chart_version
@@ -191,42 +207,7 @@
       | infra.automation_development_office.gitlab_chart_major
       | int
     ) >= 10
-
-- name: Resolve GitLab object storage mode
-  ansible.builtin.set_fact:
-    gitlab_install_object_storage_resolution: >-
-      {{
-        gitlab_install_object_storage_mode
-        | default('')
-        | infra.automation_development_office.gitlab_infer_object_storage_mode(
-            (gitlab_install_existing_gitlab.status | default(0) | int) == 200,
-            (gitlab_install_existing_object_deploy.status | default(0) | int) == 200
-          )
-      }}
-  when: >-
-    (
-      gitlab_install_chart_version
-      | default('0')
-      | string
-      | infra.automation_development_office.gitlab_chart_major
-      | int
-    ) >= 10
-  changed_when: false
-
-- name: Fail when GitLab object storage mode cannot be resolved
-  ansible.builtin.fail:
-    msg: "{{ gitlab_install_object_storage_resolution.reason }}"
-  when:
-    - gitlab_install_object_storage_resolution is defined
-    - not (gitlab_install_object_storage_resolution.ok | bool)
-
-- name: Use the resolved GitLab object storage mode
-  ansible.builtin.set_fact:
-    gitlab_install_object_storage_mode: "{{ gitlab_install_object_storage_resolution.mode }}"
-  when:
-    - gitlab_install_object_storage_resolution is defined
-    - gitlab_install_object_storage_resolution.ok | bool
-  changed_when: false
+    or (gitlab_install_chart9.mode | default('')) == 'external'
 
 - name: Check whether requested GitLab settings require a migration
   ansible.builtin.set_fact:
@@ -237,7 +218,7 @@
         | infra.automation_development_office.gitlab_existing_migration_conflict(
             {
               'chart_version': gitlab_install_chart_version,
-              'postgres_host': gitlab_install_postgres_host | default(''),
+              'postgres_host': gitlab_install_postgres_host | default('') | regex_replace(':[0-9]+$', ''),
               'redis_host': gitlab_install_redis_host | default(''),
               'storage_class': gitlab_install_storage_class | default('')
             }
@@ -253,14 +234,22 @@
     - gitlab_install_migration_conflict is defined
     - gitlab_install_migration_conflict | length > 0
 
+- name: Resolve GitLab PostgreSQL compatibility
+  ansible.builtin.import_tasks: resolve-gitlab-postgres.yml
+  when: >-
+    (gitlab_install_chart9.mode | default('')) != 'legacy'
+    or (
+      (gitlab_install_database_provision | default(true) | bool)
+      and not (gitlab_install_enable_postgresql | default(false) | bool)
+    )
+
 - name: Report GitLab dependency images
   ansible.builtin.set_fact:
     gitlab_install_image_report: >-
       {{
         {
-          'postgres': gitlab_install_postgres_image | default('registry.redhat.io/rhel9/postgresql-15:latest'),
+          'postgres': gitlab_install_postgres_image,
           'redis': gitlab_install_redis_image | default('registry.redhat.io/rhel9/redis-7:latest'),
-          'object_storage': gitlab_install_object_storage_image | default('quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z'),
           'bucket_job': gitlab_install_bucket_job_image | default('registry.access.redhat.com/ubi9/python-311:1')
         }
         | infra.automation_development_office.gitlab_image_report(
@@ -275,6 +264,7 @@
       | infra.automation_development_office.gitlab_chart_major
       | int
     ) >= 10
+    or (gitlab_install_chart9.mode | default('')) == 'external'
   changed_when: false
 
 - name: Fail when GitLab dependency images are unpinned or not mirrored

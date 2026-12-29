@@ -1,0 +1,9 @@
+---
+bugfixes:
+  - >-
+    gitlab_install - Passed the root password Secret to chart 10 through
+    ``global.initialRootPassword``. Existing installs keep their credentials.
+  - >-
+    gitlab_install - Selected a compatible pinned PostgreSQL version for new
+    installs, validated external PostgreSQL versions, stored the external
+    PostgreSQL password, and left existing databases unchanged.

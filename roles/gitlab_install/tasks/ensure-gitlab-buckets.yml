@@ -1,10 +1,4 @@
 # yamllint disable rule:line-length
-- name: GitLab buckets | Resolve required bucket names
-  ansible.builtin.set_fact:
-    gitlab_install_bucket_map: >-
-      {{ {} | infra.automation_development_office.gitlab_required_buckets }}
-  changed_when: false
-
 - name: GitLab buckets | Create helper Secret
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
@@ -16,13 +10,14 @@
         namespace: "{{ name_space }}"
       type: Opaque
       stringData:
-        S3_ACCESS_KEY: "{{ gitlab_install_object_access_effective }}"
-        S3_SECRET_KEY: "{{ gitlab_install_object_secret_effective }}"
-        S3_ENDPOINT: "{{ gitlab_install_object_endpoint_effective }}"
-        S3_REGION: "{{ gitlab_install_object_storage_region | default('us-east-1') }}"
-        S3_TLS_VERIFY: "{{ gitlab_install_object_storage_tls_verify | default(true) | bool | ternary('true', 'false') }}"
-        S3_CREATE_BUCKETS: "{{ gitlab_install_object_storage_create_buckets_effective | bool | ternary('true', 'false') }}"
-        S3_BUCKETS: "{{ gitlab_install_bucket_map.values() | list | join(',') }}"
+        S3_ACCESS_KEY: "{{ gitlab_install_object_storage_resolution.access_key }}"
+        S3_SECRET_KEY: "{{ gitlab_install_object_storage_resolution.secret_key }}"
+        S3_ENDPOINT: "{{ gitlab_install_object_storage_resolution.endpoint }}"
+        S3_REGION: "{{ gitlab_install_object_storage_resolution.region }}"
+        S3_TLS_VERIFY: "{{ gitlab_install_object_storage_resolution.tls_verify | bool | ternary('true', 'false') }}"
+        S3_PATH_STYLE: "{{ gitlab_install_object_storage_resolution.path_style | bool | ternary('true', 'false') }}"
+        S3_CREATE_BUCKETS: "{{ gitlab_install_object_storage_resolution.create_buckets | bool | ternary('true', 'false') }}"
+        S3_BUCKETS: "{{ gitlab_install_object_storage_resolution.buckets.values() | list | join(',') }}"
   no_log: true
 
 - name: GitLab buckets | Create helper ConfigMap
@@ -115,9 +110,11 @@
 - name: GitLab buckets | Fail when buckets are missing or unreachable
   ansible.builtin.fail:
     msg: >-
-      GitLab object storage bucket check failed for {{ gitlab_install_object_endpoint_effective }}.
-      Dedicated storage creates missing buckets automatically.
-      External storage creates buckets only when gitlab_install_object_storage_create_buckets is true.
+      GitLab object storage bucket check failed for {{ gitlab_install_object_storage_resolution.endpoint }}.
+      Check the endpoint, keys, region, and addressing style, and confirm these buckets exist:
+      {{ gitlab_install_object_storage_resolution.buckets.values() | list | join(', ') }}.
+      ADO creates missing buckets only when gitlab_install_object_storage_create_buckets is true.
+      Details: oc logs job/gitlab-bucket-ensure -n {{ name_space }}.
       {{
         gitlab_install_bucket_pods.resources
         | default([])

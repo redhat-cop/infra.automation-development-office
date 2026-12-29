@@ -1,0 +1,84 @@
+---
+# yamllint disable rule:line-length
+# GitLab-only operator lifecycle. The playbook runs this before the shared
+# ocp_operator_subscription role and skips that role unless action is default.
+
+- name: Set GitLab Operator API settings
+  ansible.builtin.set_fact:
+    gitlab_install_olm_api: "{{ (host | default(api_host)) | string | regex_replace('/$', '') }}"
+    gitlab_install_olm_base: >-
+      {{ (host | default(api_host)) | string | regex_replace('/$', '') }}/apis/operators.coreos.com/v1alpha1/namespaces/{{ operator_subscription_namespace | default(name_space, true) }}
+    gitlab_install_olm_sub_name: "{{ operator_subscription_name | default(operator_name ~ '-sub', true) }}"
+  changed_when: false
+
+- name: Read existing operator subscriptions
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_olm_base }}/subscriptions"
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+    status_code: [200, 404]
+  no_log: true
+  register: gitlab_install_olm_subscriptions
+
+- name: Read installed operators
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_olm_base }}/clusterserviceversions"
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+    status_code: [200, 404]
+  no_log: true
+  register: gitlab_install_olm_csvs
+
+- name: Read GitLab Operator catalogs on this cluster
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_install_olm_api }}/apis/packages.operators.coreos.com/v1/namespaces/{{
+        operator_source_namespace | default('openshift-marketplace', true)
+      }}/packagemanifests?fieldSelector=metadata.name={{ operator_name }}
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+    status_code: [200]
+  failed_when: false
+  no_log: true
+  register: gitlab_install_olm_catalogs
+
+- name: Choose how to install the GitLab Operator
+  changed_when: false
+  ansible.builtin.set_fact:
+    gitlab_install_operator_plan: >-
+      {{ {
+        'package': operator_name,
+        'version': gitlab_install_operator_requested_version | default('latest', true),
+        'source': gitlab_install_operator_catalog | default(''),
+        'channel': gitlab_install_operator_channel | default(''),
+        'default_source': operator_source | default('certified-operators', true),
+        'default_source_namespace': operator_source_namespace | default('openshift-marketplace', true),
+        'default_channel': operator_channel | default('stable', true),
+        'subscriptions': gitlab_install_olm_subscriptions.json | default({}),
+        'csvs': gitlab_install_olm_csvs.json | default({}),
+        'catalogs': (gitlab_install_olm_catalogs.json | default({})) if (gitlab_install_olm_catalogs.status | default(0) | int) == 200 else {}
+      } | infra.automation_development_office.gitlab_operator_plan }}
+
+- name: Stop when the requested GitLab Operator cannot be installed
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_operator_plan.ok
+    fail_msg: "{{ gitlab_install_operator_plan.reason }}"
+    success_msg: "{{ gitlab_install_operator_plan.reason }}"
+
+- name: Use the selected GitLab Operator catalog
+  changed_when: false
+  ansible.builtin.set_fact:
+    operator_source: "{{ gitlab_install_operator_plan.source }}"
+    operator_source_namespace: "{{ gitlab_install_operator_plan.source_namespace }}"
+    operator_channel: "{{ gitlab_install_operator_plan.channel }}"
+  when: gitlab_install_operator_plan.action == 'default'

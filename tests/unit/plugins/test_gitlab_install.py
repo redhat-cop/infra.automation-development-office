@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = ROOT / "plugins/filter/gitlab_install.py"
@@ -119,14 +122,101 @@ def test_sanitize_pod_status_omits_spec():
     assert "secret" not in str(summary)
 
 
-def test_existing_object_storage_mode_is_preserved():
+S3 = {"endpoint": "https://s3.example.test", "access_key": "AKIA", "secret_key": "s3cr3t"}
+
+
+def secret(**values):
+    return {"data": {k: base64.b64encode(v.encode()).decode() for k, v in values.items()}}
+
+
+def installed(**overrides):
     helper = load()
-    dedicated = helper.gitlab_infer_object_storage_mode("", True, True)
-    external = helper.gitlab_infer_object_storage_mode("", True, False)
-    fresh = helper.gitlab_infer_object_storage_mode("", False, False)
-    assert dedicated["mode"] == "dedicated"
-    assert external["mode"] == "external"
-    assert fresh["ok"] is False
+    cr = helper.gitlab_build_cr({"hostname": "gitlab.example.test", "chart_version": "10.6.5"})
+    connection = (
+        "provider: AWS\nregion: us-east-1\naws_access_key_id: old\n"
+        "aws_secret_access_key: oldsecret\nendpoint: http://gitlab-object-storage:9000\n"
+        "path_style: true\n"
+    )
+    return {"existing_cr": cr, "connection_secret": secret(connection=connection), **overrides}
+
+
+def test_new_install_requires_existing_s3():
+    result = load().gitlab_resolve_object_storage({})
+    assert result["ok"] is False
+    assert "does not replace S3" in result["reason"]
+    assert "endpoint URL, access key, secret key" in result["reason"]
+
+
+def test_s3_endpoint_normalization():
+    helper = load()
+    assert helper.gitlab_s3_endpoint("https://S3.example.test:443/") == "https://s3.example.test"
+    assert helper.gitlab_s3_endpoint("http://s3.example.test:9000") == "http://s3.example.test:9000"
+    assert helper.gitlab_s3_endpoint("s3.example.test", 9000, True) == "https://s3.example.test:9000"
+    assert helper.gitlab_s3_endpoint("ftp://s3.example.test") == ""
+    assert helper.gitlab_s3_endpoint("https://s3.example.test/bucket") == ""
+
+
+def test_new_install_renders_connection_documents():
+    helper = load()
+    result = helper.gitlab_resolve_object_storage({
+        **S3, "region": "eu-west-1", "path_style": False, "tls_verify": False,
+        "buckets": {"registry": "corp-registry"},
+    })
+    assert result["action"] == "configure"
+    assert result["create_buckets"] is False
+    docs = helper.gitlab_object_storage_secrets(result)
+    rails = yaml.safe_load(docs["connection"])
+    assert rails["endpoint"] == "https://s3.example.test"
+    assert rails["region"] == "eu-west-1"
+    assert rails["path_style"] is False
+    registry = yaml.safe_load(docs["registry"])["s3"]
+    assert registry["bucket"] == "corp-registry"
+    assert registry["regionendpoint"] == "https://s3.example.test"
+    assert "host_bucket = %(bucket)s.s3.example.test" in docs["backup"]
+    assert "check_ssl_certificate = False" in docs["backup"]
+    assert helper.gitlab_resolve_object_storage({**S3, "buckets": {"lfs": "Bad_Name"}})["ok"] is False
+
+
+def test_installed_connection_is_preserved():
+    helper = load()
+    result = helper.gitlab_resolve_object_storage(installed())
+    assert result["action"] == "preserve"
+    assert result["endpoint"] == "http://gitlab-object-storage:9000"
+    assert result["access_key"] == "old"
+    same = helper.gitlab_resolve_object_storage(installed(endpoint="http://gitlab-object-storage:9000"))
+    assert same["action"] == "preserve"
+
+
+def test_keep_existing_requires_an_installed_gitlab():
+    helper = load()
+    kept = helper.gitlab_resolve_object_storage(installed(keep_existing=True, **S3))
+    assert kept["action"] == "preserve"
+    assert kept["endpoint"] == "http://gitlab-object-storage:9000"
+    absent = helper.gitlab_resolve_object_storage({**S3, "keep_existing": True})
+    assert absent["ok"] is False
+    assert "no installed GitLab" in absent["reason"]
+
+
+def test_installed_connection_rejects_migration():
+    helper = load()
+    moved = helper.gitlab_resolve_object_storage(installed(**S3))
+    assert "requires a migration" in moved["reason"]
+    assert moved["secret_key"] == ""
+    renamed = helper.gitlab_resolve_object_storage(installed(buckets={"lfs": "other-lfs"}))
+    assert "requires a migration" in renamed["reason"]
+    lost = helper.gitlab_resolve_object_storage(installed(connection_secret={}, **S3))
+    assert lost["ok"] is False
+
+
+def test_custom_secret_reference_is_kept():
+    helper = load()
+    cr = helper.gitlab_build_cr({
+        "hostname": "gitlab.example.test", "chart_version": "10.6.5",
+        "object_storage_refs": {"connection": {"secret": "corp-s3", "key": "conn"}},
+    })
+    assert helper.gitlab_existing_object_storage(cr)["refs"]["connection"] == {
+        "secret": "corp-s3", "key": "conn",
+    }
 
 
 def test_migration_conflict_rejects_storage_class_change():
@@ -138,10 +228,10 @@ def test_migration_conflict_rejects_storage_class_change():
     assert "requires a migration" in conflict
 
 
-def test_public_minio_image_is_disconnected_limitation():
+def test_public_image_is_disconnected_limitation():
     helper = load()
     report = helper.gitlab_image_report(
-        {"object_storage": "quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z"},
+        {"redis": "docker.io/library/redis:7.2"},
         True,
     )
     assert report["ok"] is False

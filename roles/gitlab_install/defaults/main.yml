@@ -21,7 +21,15 @@ gitlab_install_root_password: ""
 # auto discovers the versions supported by the installed GitLab Operator.
 # An explicit semantic version is validated against that operator before install.
 gitlab_install_chart_version: "auto"
-# Chart 9.x only: operator-bundled Postgres. Chart 10+ always uses dedicated PG.
+# latest installs the newest operator in the channel. An explicit version
+# (for example 3.0.0) is pinned with manual InstallPlan approval.
+gitlab_install_operator_requested_version: latest
+# Empty uses operator_source and operator_channel.
+gitlab_install_operator_catalog: ""
+gitlab_install_operator_channel: ""
+# Stop after the operator is ready and report the chart versions it supports.
+gitlab_install_operator_only: false
+# Only honored for GitLab installs created by earlier releases.
 gitlab_install_enable_postgresql: false
 # Dedicated ADO-managed Postgres (Grafana-style RHEL image). Default on.
 gitlab_install_database_provision: true
@@ -29,7 +37,9 @@ gitlab_install_postgres_name: gitlab-postgresql
 gitlab_install_postgres_database: gitlabhq_production
 gitlab_install_postgres_user: "{{ gitlab_install_admin_user | default('gitlab') }}"
 gitlab_install_postgres_password: ""
-gitlab_install_postgres_image: registry.redhat.io/rhel9/postgresql-15:latest
+# Empty picks a pinned image compatible with the chart: PostgreSQL 16 for
+# chart 9.x and PostgreSQL 18 for chart 10.x. Existing databases keep their image.
+gitlab_install_postgres_image: ""
 gitlab_install_postgres_storage_size: "10Gi"
 gitlab_install_postgres_storage_class: ""
 gitlab_install_postgres_host: ""
@@ -48,27 +58,28 @@ gitlab_install_redis_password: ""
 gitlab_install_redis_image: registry.redhat.io/rhel9/redis-7:latest
 gitlab_install_redis_storage_size: "8Gi"
 gitlab_install_redis_storage_class: ""
-# New chart 10 installs must choose dedicated or external object storage.
-gitlab_install_object_storage_mode: ""
+# New installs consume existing S3-compatible object storage. This role does not
+# deploy an object storage service. Leave endpoint and keys empty to keep the
+# connection of an installed GitLab.
+# Full URL, for example https://s3.example.com or http://s3.example.com:9000.
 gitlab_install_object_storage_endpoint: ""
-gitlab_install_object_storage_port: 9000
-gitlab_install_object_storage_region: us-east-1
 gitlab_install_object_storage_access_key: ""
 gitlab_install_object_storage_secret_key: ""
-gitlab_install_object_storage_tls: false
+gitlab_install_object_storage_region: us-east-1
 gitlab_install_object_storage_tls_verify: true
 gitlab_install_object_storage_path_style: true
+# Optional bucket name overrides: artifacts, lfs, uploads, packages, registry, backups, tmp.
+gitlab_install_object_storage_buckets: {}
+# Missing buckets are created only when this is true.
 gitlab_install_object_storage_create_buckets: false
-gitlab_install_object_storage_image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
-gitlab_install_object_storage_storage_size: "20Gi"
-gitlab_install_object_storage_storage_class: ""
+# Require and keep the connection of an installed GitLab.
+gitlab_install_object_storage_keep_existing: false
+# Used only for older configurations whose endpoint has no http:// or https://.
+gitlab_install_object_storage_port: 9000
+gitlab_install_object_storage_tls: false
 gitlab_install_bucket_job_image: registry.access.redhat.com/ubi9/python-311:1
 gitlab_install_disconnected: false
 gitlab_install_replicas: 1
-gitlab_install_minio_service: gitlab-object-storage
-gitlab_install_minio_port: 9000
-gitlab_install_registry_bucket: gitlab-registry
-gitlab_install_registry_storage_secret: gitlab-registry-storage
 gitlab_install_create_route: true
 gitlab_install_route_name: gitlab
 gitlab_install_route_service: gitlab-webservice-default

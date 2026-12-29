@@ -12,6 +12,22 @@
     - not (gitlab_install_database_provision | default(true) | bool)
     - (gitlab_install_postgres_host | default('') | string | trim | length) == 0
 
+- name: Store the external PostgreSQL password
+  kubernetes.core.k8s:
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: gitlab-db-secret
+        namespace: "{{ name_space }}"
+      type: Opaque
+      stringData:
+        POSTGRES_USER: "{{ gitlab_install_admin_user | default('gitlab', true) }}"
+        POSTGRES_PASSWORD: "{{ gitlab_install_postgres_password }}"
+  when: (gitlab_install_pg_plan.mode | default('')) == 'external'
+  no_log: true
+
 - name: Provision dedicated GitLab Redis
   ansible.builtin.import_tasks: provision-gitlab-redis.yml
   when: gitlab_install_redis_provision | default(true) | bool
@@ -24,4 +40,4 @@
     - (gitlab_install_redis_host | default('') | string | trim | length) == 0
 
 - name: Configure GitLab object storage
-  ansible.builtin.import_tasks: provision-gitlab-object-storage.yml
+  ansible.builtin.import_tasks: configure-gitlab-object-storage.yml

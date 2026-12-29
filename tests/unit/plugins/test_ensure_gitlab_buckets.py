@@ -57,3 +57,24 @@ def test_missing_bucket_requires_authorization():
     assert denied == 1
     assert allowed == 0
     assert exists == 0
+
+
+def test_denied_bucket_is_never_created(monkeypatch):
+    helper = load()
+    calls = []
+
+    def fake(method, *_args):
+        calls.append(method)
+        return 403, b""
+
+    monkeypatch.setattr(helper, "_request", fake)
+    assert helper.ensure_bucket("https://s3.example.test", "b-1", "a", "s", "us-east-1", True, True) == 1
+    assert calls == ["HEAD"]
+
+
+def test_addressing_and_region_for_creation():
+    helper = load()
+    assert helper._target("https://s3.example.test", "lfs", True) == ("https", "s3.example.test", "/lfs")
+    assert helper._target("https://s3.example.test", "lfs", False) == ("https", "lfs.s3.example.test", "/")
+    assert helper._create_body("us-east-1") == b""
+    assert b"<LocationConstraint>eu-west-1</LocationConstraint>" in helper._create_body("eu-west-1")

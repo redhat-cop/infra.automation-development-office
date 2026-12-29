@@ -1,4 +1,4 @@
-"""Create GitLab S3 buckets with stdlib only (no mc, no boto3)."""
+"""Check, and only when authorized create, GitLab S3 buckets with stdlib only."""
 from __future__ import annotations
 
 import hashlib
@@ -23,12 +23,28 @@ def _signing_key(secret: str, datestamp: str, region: str) -> bytes:
     return hmac.new(k_service, b"aws4_request", hashlib.sha256).digest()
 
 
-def _request(method, endpoint, bucket, access, secret, region, verify):
+def _target(endpoint, bucket, path_style=True):
+    """Return (scheme, host, path) for path-style or virtual-hosted addressing."""
     parsed = urllib.parse.urlparse(endpoint)
-    host = parsed.netloc
     scheme = parsed.scheme or "http"
-    path = f"/{bucket}"
-    payload = b""
+    if path_style:
+        return scheme, parsed.netloc, f"/{bucket}"
+    return scheme, f"{bucket}.{parsed.netloc}", "/"
+
+
+def _create_body(region):
+    if region == "us-east-1":
+        return b""
+    return (
+        '<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"<LocationConstraint>{region}</LocationConstraint>"
+        "</CreateBucketConfiguration>"
+    ).encode("utf-8")
+
+
+def _request(method, endpoint, bucket, access, secret, region, verify, path_style=True):
+    scheme, host, path = _target(endpoint, bucket, path_style)
+    payload = _create_body(region) if method == "PUT" else b""
     now = datetime.now(timezone.utc)
     amzdate = now.strftime("%Y%m%dT%H%M%SZ")
     datestamp = now.strftime("%Y%m%d")
@@ -72,21 +88,30 @@ def _request(method, endpoint, bucket, access, secret, region, verify):
         return int(exc.code), exc.read()
 
 
-def ensure_bucket(endpoint, bucket, access, secret, region, verify, create):
-    code, _body = _request("HEAD", endpoint, bucket, access, secret, region, verify)
+def ensure_bucket(endpoint, bucket, access, secret, region, verify, create, path_style=True):
+    args = (endpoint, bucket, access, secret, region, verify, path_style)
+    code, _body = _request("HEAD", *args)
     if code in (200, 204):
         print(f"bucket {bucket} exists")
         return 0
+    if code != 404:
+        print(
+            f"bucket {bucket} is not accessible (HTTP {code}). "
+            "Check the keys, permissions, region, and addressing style.",
+            file=sys.stderr,
+        )
+        return 1
     if not create:
         print(f"bucket {bucket} is missing and bucket creation is not authorized", file=sys.stderr)
         return 1
-    code, body = _request("PUT", endpoint, bucket, access, secret, region, verify)
-    if code in (200, 201, 204, 409):
+    code, _body = _request("PUT", *args)
+    if code == 409:
+        # Accept a conflict only when this account can now reach the bucket.
+        code, _body = _request("HEAD", *args)
+    if code in (200, 201, 204):
         print(f"bucket {bucket} ready ({code})")
         return 0
     print(f"failed to ensure bucket {bucket}: HTTP {code}", file=sys.stderr)
-    if body:
-        print("object storage rejected the bucket request", file=sys.stderr)
     return 1
 
 
@@ -96,6 +121,7 @@ def main() -> int:
     endpoint = os.environ["S3_ENDPOINT"].rstrip("/")
     region = os.environ.get("S3_REGION", "us-east-1")
     verify = os.environ.get("S3_TLS_VERIFY", "true").lower() not in {"0", "false", "no"}
+    path_style = os.environ.get("S3_PATH_STYLE", "true").lower() not in {"0", "false", "no"}
     create = os.environ.get("S3_CREATE_BUCKETS", "false").lower() in {"1", "true", "yes"}
     buckets = [item.strip() for item in os.environ.get("S3_BUCKETS", "").split(",") if item.strip()]
     if not buckets:
@@ -103,7 +129,14 @@ def main() -> int:
         return 1
     status = 0
     for bucket in buckets:
-        status = max(status, ensure_bucket(endpoint, bucket, access, secret, region, verify, create))
+        try:
+            result = ensure_bucket(
+                endpoint, bucket, access, secret, region, verify, create, path_style
+            )
+        except OSError as exc:
+            print(f"cannot reach {endpoint}: {exc}", file=sys.stderr)
+            return 1
+        status = max(status, result)
     return status
 
 

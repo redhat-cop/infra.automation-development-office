@@ -2138,6 +2138,7 @@ def merge_component(component, cfg):
                 )
                 vault_data_changed = True
             elif not gitlab_standalone:
+                gitlab_operator_only = as_bool(public_values.get("operator_only"), False)
                 ocp_root_password = first_present(
                     secret_values.get("root_password"),
                     secret_values.get("gitlab_root_password"),
@@ -2158,7 +2159,7 @@ def merge_component(component, cfg):
                         str(ocp_root_password)
                     )
                     vault_data_changed = True
-                elif not first_present(
+                elif not gitlab_operator_only and not first_present(
                     vars_data.get("gitlab_install_root_password"),
                     vars_data.get("gitlab_root_password"),
                     vault_data.get("vault_gitlab_root_password"),
@@ -2276,12 +2277,7 @@ def merge_component(component, cfg):
                     "tls_secret_name": "gitlab_install_tls_secret_name",
                     "tls_issuer_name": "gitlab_install_tls_issuer_name",
                     "tls_issuer_kind": "gitlab_install_tls_issuer_kind",
-                    "object_storage_mode": "gitlab_install_object_storage_mode",
-                    "object_storage_endpoint": "gitlab_install_object_storage_endpoint",
                     "object_storage_region": "gitlab_install_object_storage_region",
-                    "object_storage_image": "gitlab_install_object_storage_image",
-                    "object_storage_storage_size": "gitlab_install_object_storage_storage_size",
-                    "object_storage_storage_class": "gitlab_install_object_storage_storage_class",
                     "redis_host": "gitlab_install_redis_host",
                     "redis_image": "gitlab_install_redis_image",
                     "redis_storage_size": "gitlab_install_redis_storage_size",
@@ -2298,16 +2294,65 @@ def merge_component(component, cfg):
                 if public_values.get("replicas") not in (None, ""):
                     vars_data["gitlab_install_replicas"] = int(public_values.get("replicas"))
                     vars_data_changed = True
-                if public_values.get("object_storage_port") not in (None, ""):
-                    vars_data["gitlab_install_object_storage_port"] = int(
-                        public_values.get("object_storage_port")
-                    )
-                    vars_data_changed = True
+                # GitLab only consumes existing S3 storage. Drop settings from the
+                # retired GitLab-owned object storage deployment.
+                gitlab_env = vars_data["components_env"]["gitlab"]
+                gitlab_cfg = (vars_data.get("component_config") or {}).get("gitlab") or {}
+                operator_version = str(public_values.get("operator_version") or "").strip()
+                if operator_version.lower() in ("", "auto", "latest"):
+                    operator_version = "latest"
+                gitlab_operator_vars = {
+                    "gitlab_install_operator_requested_version": operator_version,
+                    "gitlab_install_operator_catalog": str(
+                        public_values.get("operator_catalog_source") or ""
+                    ).strip(),
+                    "gitlab_install_operator_channel": str(
+                        public_values.get("operator_catalog_channel") or ""
+                    ).strip(),
+                    "gitlab_install_operator_only": gitlab_operator_only,
+                }
+                for var_name, value in gitlab_operator_vars.items():
+                    vars_data[var_name] = value
+                    gitlab_env[var_name] = value
+                for retired in ("mode", "image", "storage_size", "storage_class", "port", "tls"):
+                    for target in (vars_data, gitlab_env, gitlab_cfg):
+                        target.pop(f"object_storage_{retired}", None)
+                        target.pop(f"gitlab_install_object_storage_{retired}", None)
+                legacy_mode = str(public_values.get("object_storage_mode") or "").strip().lower()
+                # Saved configs that chose the retired dedicated mode can only
+                # continue with the storage their installed GitLab already uses.
+                s3_keep = as_bool(
+                    public_values.get("object_storage_keep_existing"), legacy_mode == "dedicated"
+                )
+                s3_endpoint = str(public_values.get("object_storage_endpoint") or "").strip()
+                if s3_keep:
+                    # An installed GitLab keeps its current connection at runtime.
+                    s3_endpoint = ""
+                elif s3_endpoint and (legacy_mode == "external" or "://" not in s3_endpoint):
+                    s3_host = re.sub(r"^https?://", "", s3_endpoint).rstrip("/")
+                    if not re.search(r":[0-9]+$", s3_host):
+                        s3_host += f":{int(public_values.get('object_storage_port') or 9000)}"
+                    s3_tls = as_bool(public_values.get("object_storage_tls"), False)
+                    s3_endpoint = ("https://" if s3_tls else "http://") + s3_host
+                s3_buckets = public_values.get("object_storage_buckets") or {}
+                s3_vars = {
+                    "endpoint": s3_endpoint,
+                    "tls_verify": as_bool(public_values.get("object_storage_tls_verify"), True),
+                    "path_style": as_bool(public_values.get("object_storage_path_style"), True),
+                    "buckets": {
+                        str(key): str(value).strip()
+                        for key, value in (
+                            s3_buckets.items() if isinstance(s3_buckets, dict) else []
+                        )
+                        if value and str(value).strip()
+                    },
+                    "keep_existing": s3_keep,
+                }
+                for s3_key, s3_value in s3_vars.items():
+                    vars_data[f"gitlab_install_object_storage_{s3_key}"] = s3_value
+                    gitlab_env[f"gitlab_install_object_storage_{s3_key}"] = s3_value
                 vars_data["gitlab_install_redis_provision"] = as_bool(
                     public_values.get("redis_provision"), True
-                )
-                vars_data["gitlab_install_object_storage_tls"] = as_bool(
-                    public_values.get("object_storage_tls"), False
                 )
                 vars_data["gitlab_install_object_storage_create_buckets"] = as_bool(
                     public_values.get("object_storage_create_buckets"), False
@@ -2326,14 +2371,15 @@ def merge_component(component, cfg):
                     "airgapped",
                 }
                 vars_data_changed = True
-                object_secret = first_present(
-                    secret_values.get("object_storage_secret_key"),
-                    secret_values.get("object_storage_access_key"),
-                )
                 object_access = first_present(
                     secret_values.get("object_storage_access_key"),
                     public_values.get("object_storage_access_key"),
                 )
+                object_secret = secret_values.get("object_storage_secret_key")
+                if s3_keep:
+                    object_access = object_secret = None
+                    vars_data.pop("gitlab_install_object_storage_access_key", None)
+                    vars_data.pop("gitlab_install_object_storage_secret_key", None)
                 if object_access:
                     vars_data["gitlab_install_object_storage_access_key"] = vault_ref(
                         "vault_gitlab_object_storage_access_key"
@@ -2342,12 +2388,12 @@ def merge_component(component, cfg):
                         str(object_access)
                     )
                     vault_data_changed = True
-                if secret_values.get("object_storage_secret_key"):
+                if object_secret:
                     vars_data["gitlab_install_object_storage_secret_key"] = vault_ref(
                         "vault_gitlab_object_storage_secret_key"
                     )
                     vault_data["vault_gitlab_object_storage_secret_key"] = QuotedString(
-                        str(secret_values.get("object_storage_secret_key"))
+                        str(object_secret)
                     )
                     vault_data_changed = True
                 redis_password = first_present(secret_values.get("redis_password"))
@@ -2367,7 +2413,6 @@ def merge_component(component, cfg):
                     vars_data["gitlab_install_tls_key"] = vault_ref("vault_gitlab_tls_key")
                     vault_data["vault_gitlab_tls_key"] = QuotedString(str(tls_key))
                     vault_data_changed = True
-                del object_secret
                 purge_standalone_install_vars(vars_data, "gitlab")
                 vars_data_changed = True
 

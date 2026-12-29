@@ -1,0 +1,96 @@
+---
+# yamllint disable rule:line-length
+# Pin an explicitly selected GitLab Operator version. Runs after
+# resolve-gitlab-olm-operator.yml and after the OperatorGroup exists.
+
+- name: Create a manual-approval subscription for the pinned version
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_olm_base }}/subscriptions"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    body_format: json
+    body:
+      apiVersion: operators.coreos.com/v1alpha1
+      kind: Subscription
+      metadata:
+        name: "{{ gitlab_install_olm_sub_name }}"
+        namespace: "{{ operator_subscription_namespace | default(name_space, true) }}"
+        labels:
+          ado.infra/gitlab-operator-pin: "true"
+      spec:
+        channel: "{{ gitlab_install_operator_plan.channel }}"
+        installPlanApproval: Manual
+        name: "{{ operator_name }}"
+        source: "{{ gitlab_install_operator_plan.source }}"
+        sourceNamespace: "{{ gitlab_install_operator_plan.source_namespace }}"
+        startingCSV: "{{ gitlab_install_operator_plan.csv }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200, 201]
+  when: not (gitlab_install_operator_plan.resume | default(false))
+
+- name: Wait for the subscription's InstallPlan
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_olm_base }}/subscriptions/{{ gitlab_install_olm_sub_name }}"
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+  no_log: true
+  register: gitlab_install_olm_sub
+  retries: "{{ gitlab_install_ready_retries | int }}"
+  delay: "{{ gitlab_install_ready_delay | int }}"
+  until: >-
+    (gitlab_install_olm_sub.json.status.installPlanRef.name | default('')) | length > 0
+
+- name: Wait until the InstallPlan is ready for review
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_install_olm_base }}/installplans/{{ gitlab_install_olm_sub.json.status.installPlanRef.name }}
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    return_content: true
+  no_log: true
+  register: gitlab_install_olm_installplan
+  retries: "{{ gitlab_install_ready_retries | int }}"
+  delay: "{{ gitlab_install_ready_delay | int }}"
+  until: >-
+    (gitlab_install_olm_installplan.json | default({})
+      | infra.automation_development_office.gitlab_operator_check_plan(
+        gitlab_install_operator_plan.csv, gitlab_install_olm_sub_name)).state != 'wait'
+
+- name: Inspect the InstallPlan contents
+  changed_when: false
+  ansible.builtin.set_fact:
+    gitlab_install_olm_review: >-
+      {{ gitlab_install_olm_installplan.json
+        | infra.automation_development_office.gitlab_operator_check_plan(
+          gitlab_install_operator_plan.csv, gitlab_install_olm_sub_name) }}
+
+- name: Refuse an InstallPlan that does more than install the requested version
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_olm_review.state in ['approve', 'approved']
+    fail_msg: >-
+      {{ gitlab_install_olm_review.reason }} Review it with
+      oc describe installplan {{ gitlab_install_olm_review.name }} -n {{ name_space }}.
+    success_msg: "{{ gitlab_install_olm_review.reason }}"
+
+- name: Approve only the reviewed InstallPlan
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_olm_base }}/installplans/{{ gitlab_install_olm_review.name }}"
+    method: PATCH
+    headers:
+      Authorization: "Bearer {{ token }}"
+      Accept: application/json
+      Content-Type: application/merge-patch+json
+    body_format: raw
+    body: >-
+      {{ {'metadata': {'resourceVersion': gitlab_install_olm_installplan.json.metadata.resourceVersion},
+          'spec': {'approved': true}} | to_json }}
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+  when: gitlab_install_olm_review.state == 'approve'

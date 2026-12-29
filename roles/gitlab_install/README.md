@@ -2,9 +2,10 @@
 
 Install and configure GitLab on OpenShift using the GitLab Operator and Custom Resource (CR).
 
+- Selects or pins a GitLab Operator version from the cluster catalogs
 - Resolves a chart version supported by the installed operator
-- Requires an explicit object storage choice for new chart 10 installs
-- Provisions managed PostgreSQL, Redis, and optional dedicated object storage with PVCs
+- Connects new installs to existing S3-compatible object storage
+- Provisions managed PostgreSQL and Redis with PVCs
 - Creates independently generated dependency Secrets and never reuses the GitLab root password
 - Writes a CRD-valid GitLab CR with Helm chart values
 - Defaults TLS to the OpenShift ingress certificate and can use cert-manager, an existing TLS Secret, or a manual certificate
@@ -26,6 +27,7 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
   - `kubernetes.core`
 - GitLab Operator installed and CRDs available in the target cluster
 - A StorageClass suitable for Gitaly persistent data
+- An existing S3-compatible object storage service for new installs
 - Secrets managed with Ansible Vault
 - Optional CLIs for verification: `oc`, `kubectl`, `jq`
 
@@ -39,21 +41,29 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `name_space` | Namespace to deploy GitLab and all resources. **Required.** |
 | `gitlab_install_validate_certs` | TLS verification for k8s modules. Default: `false`. |
 | `gitlab_install_hostname` | Hostname for GitLab. **Required when `state` is `present`.** |
-| `gitlab_install_root_password` | GitLab root (web UI) password. **Required when `state` is `present`.** |
+| `gitlab_install_root_password` | Initial GitLab root (web UI) password. **Required when `state` is `present`.** Reruns never change it. |
+| `gitlab_install_operator_requested_version` | `latest`, or an operator version such as `3.0.0` to pin. Default: `latest`. |
+| `gitlab_install_operator_catalog` | CatalogSource for the operator. Empty uses `certified-operators`, or the only catalog that offers GitLab. |
+| `gitlab_install_operator_channel` | Operator channel. Empty uses `stable`, or the catalog default. |
+| `gitlab_install_operator_only` | Stop the generated playbook after the operator is ready and report supported charts. Default: `false`. |
 | `gitlab_install_chart_version` | GitLab chart version. Default: `auto`. Existing GitLab keeps its installed chart version. |
 | `gitlab_install_storage_class` | StorageClass for GitLab persistent data. When empty, the role uses the existing GitLab class or the single cluster default. |
 | `gitlab_install_storage_size` | Gitaly persistent volume size. Default: `50Gi`. |
-| `gitlab_install_object_storage_mode` | `dedicated` or `external`. Required for new chart 10 installs. |
-| `gitlab_install_object_storage_endpoint` | Existing S3-compatible endpoint when mode is `external`. |
-| `gitlab_install_object_storage_access_key` | Existing S3 access key. Stored in a Secret. |
-| `gitlab_install_object_storage_secret_key` | Existing S3 secret key. Stored in a Secret. |
-| `gitlab_install_object_storage_create_buckets` | Create missing buckets on existing S3. Default: `false`. Dedicated storage always creates required buckets. |
-| `gitlab_install_object_storage_image` | Dedicated object storage image. Default: `quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z`. Override with a mirrored pin when required. The default MinIO tag could not be pulled from this development environment and must be verified or mirrored before a disconnected install. |
+| `gitlab_install_object_storage_endpoint` | Full URL of an existing S3-compatible service, such as `https://s3.example.com`. Required for new installs. Leave empty on reruns to keep the installed connection. |
+| `gitlab_install_object_storage_access_key` | S3 access key. Stored in a Secret. |
+| `gitlab_install_object_storage_secret_key` | S3 secret key. Stored in a Secret. |
+| `gitlab_install_object_storage_region` | S3 region. Default: `us-east-1`. |
+| `gitlab_install_object_storage_path_style` | Use path-style addressing. Set `false` for virtual-hosted addressing. Default: `true`. |
+| `gitlab_install_object_storage_tls_verify` | Verify the S3 certificate during the bucket check and backups. Default: `true`. |
+| `gitlab_install_object_storage_buckets` | Optional bucket name overrides keyed by `artifacts`, `lfs`, `uploads`, `packages`, `registry`, `backups`, and `tmp`. |
+| `gitlab_install_object_storage_create_buckets` | Create missing buckets. Default: `false`. |
+| `gitlab_install_object_storage_keep_existing` | Keep the installed GitLab connection and fail when none exists. Default: `false`. |
+| `gitlab_install_object_storage_port` / `gitlab_install_object_storage_tls` | Used only for older configurations whose endpoint has no `http://` or `https://`. Defaults: `9000`, `false`. |
 | `gitlab_install_bucket_job_image` | Image for the bucket helper Job. Default: `registry.access.redhat.com/ubi9/python-311:1`. |
 | `gitlab_install_database_provision` | Provision ADO-managed PostgreSQL. Default: `true`. |
-| `gitlab_install_postgres_host` | External PostgreSQL host when managed PostgreSQL is disabled. |
-| `gitlab_install_postgres_password` | Optional PostgreSQL password. Reused from Secret `gitlab-db-secret` on reruns; generated when empty. |
-| `gitlab_install_postgres_image` | PostgreSQL container image. Default: `registry.redhat.io/rhel9/postgresql-15:latest`. |
+| `gitlab_install_postgres_host` | External PostgreSQL `host` or `host:port` when managed PostgreSQL is disabled. |
+| `gitlab_install_postgres_password` | PostgreSQL password. Optional and generated when empty for managed PostgreSQL; required for a new external connection. Reruns keep Secret `gitlab-db-secret`. |
+| `gitlab_install_postgres_image` | PostgreSQL container image. Empty (default) selects a pinned image for the chart: PostgreSQL 16 for 9.x, PostgreSQL 18 for 10.x. |
 | `gitlab_install_postgres_storage_size` | PVC size for dedicated PostgreSQL. Default: `10Gi`. |
 | `gitlab_install_redis_provision` | Provision ADO-managed Redis. Default: `true`. |
 | `gitlab_install_redis_host` | External Redis host when managed Redis is disabled. |
@@ -92,29 +102,25 @@ export K8S_AUTH_VERIFY_SSL="no"
     name_space: gitlab-system
     gitlab_install_hostname: "gitlab.apps.example.com"
     gitlab_install_root_password: "{{ vault_gitlab_root_password }}"
-    gitlab_install_object_storage_mode: dedicated
+    gitlab_install_object_storage_endpoint: "https://s3.example.com"
+    gitlab_install_object_storage_access_key: "{{ vault_gitlab_object_storage_access_key }}"
+    gitlab_install_object_storage_secret_key: "{{ vault_gitlab_object_storage_secret_key }}"
+    gitlab_install_object_storage_create_buckets: false
     gitlab_install_tls_mode: edge
     gitlab_install_chart_version: auto
   roles:
     - role: infra.automation_development_office.gitlab_install
 ```
 
-### Existing S3-compatible storage
+### Pin an operator and install only the operator
 
-```yaml
-- hosts: localhost
-  gather_facts: false
-  vars:
-    name_space: gitlab-system
-    gitlab_install_hostname: "gitlab.apps.example.com"
-    gitlab_install_root_password: "{{ vault_gitlab_root_password }}"
-    gitlab_install_object_storage_mode: external
-    gitlab_install_object_storage_endpoint: "s3.example.com"
-    gitlab_install_object_storage_access_key: "{{ vault_gitlab_object_storage_access_key }}"
-    gitlab_install_object_storage_secret_key: "{{ vault_gitlab_object_storage_secret_key }}"
-    gitlab_install_object_storage_create_buckets: false
-  roles:
-    - role: infra.automation_development_office.gitlab_install
+The operator settings apply to the generated playbook:
+
+```bash
+ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
+  -e env=dev -e state=present \
+  -e gitlab_install_operator_requested_version=3.0.0 \
+  -e gitlab_install_operator_only=true
 ```
 
 ### Uninstall
@@ -133,11 +139,28 @@ export K8S_AUTH_VERIFY_SSL="no"
 
 ### Behavior Notes
 
+- Operator versions come only from the `PackageManifest` entries on the configured cluster, including mirrored catalogs in disconnected environments. An unavailable version fails before anything is created.
+- `latest` keeps the shared subscription behavior with automatic approval. An explicit version creates a subscription with `startingCSV` and manual approval. The role approves only that subscription's InstallPlan, and only when it installs just the requested GitLab CSV. Later upgrades stay pending until an administrator approves them.
+- An existing GitLab subscription, operator, and OperatorGroup are left unchanged. Requesting a different version, catalog, or channel fails.
+- Operator and chart versions are independent. One operator can support both 9.x and 10.x charts. The catalog's `alm-examples` names one example chart only; the installed operator's admission webhook is the verified list.
+- An operator-only run creates no PostgreSQL, Redis, object storage settings, GitLab CR, or Route, and needs no application settings. Set `gitlab_install_operator_only` to `false` and rerun to finish.
+- GitLab's operator bundle describes installation using OLM as experimental and states that GitLab does not support issues related to instances deployed using OLM.
 - Chart discovery runs after the operator is ready and before dependencies are created.
 - Current GitLab Operator CRDs accept `spec.chart.version` and free-form `spec.chart.values`. The role validates chart values separately from CRD admission.
-- Chart 10 requires PostgreSQL, Redis, and object storage. Managed services are the default.
-- Persistent GitLab data uses PVCs. The role fails if an existing Redis or object storage Deployment still uses `emptyDir`.
-- Dedicated object storage creates the GitLab buckets. Existing S3 creates buckets only when authorized.
+- Chart 10 requires PostgreSQL, Redis, and object storage. Managed PostgreSQL and Redis are the default. Missing S3 settings stop the run before any dependency is created.
+- Upstream GitLab chart 9.x supports bundled PostgreSQL, Redis, MinIO, and Prometheus, or external services. ADO supports only the external layout for new installs. It disables the bundled services and uses the same dependencies as chart 10, because the bundled MinIO images are no longer published on Docker Hub and early 9.x charts reference removed Bitnami images.
+- New installs pass Secret `gitlab-root-password-secret` through `global.initialRootPassword`. Reruns keep the installed reference and Secret. A GitLab installed before this fix keeps the password the chart generated in `gitlab-gitlab-initial-root-password`.
+- PostgreSQL ranges follow the [GitLab requirements](https://docs.gitlab.com/install/requirements/#postgresql): chart 9.x (GitLab 18) supports 16.5 through 17.x, and chart 10.x (GitLab 19) supports 17.x through 18.x. GitLab's [deprecation notes](https://docs.gitlab.com/update/deprecations/#support-for-postgresql-17) confirm PostgreSQL 18 for external databases from 19.0. New managed databases use `registry.redhat.io/rhel9/postgresql-16:9.9-1798090327` or `registry.redhat.io/rhel9/postgresql-18:9.9-1798088098`.
+- A custom image whose name shows an incompatible version is refused. If the name shows no version, the role continues and you must confirm compatibility. The earlier default `postgresql-15:latest` is treated as unset.
+- For a new external database, a temporary Pod reads the server version before dependencies are created. The server must already have database `gitlabhq_production` and user `gitlab`.
+- Existing PostgreSQL Deployments, PVCs, and credentials are left unchanged. The role never upgrades or migrates a database.
+- The chart 9.x values were rendered with Helm against charts 9.0.0 and 9.11.4. They have not been verified on a live cluster. Charts older than 9 are refused for new installs.
+- A chart 9.x GitLab installed by an earlier release keeps its bundled dependencies.
+- Persistent GitLab data uses PVCs. The role fails if an existing Redis Deployment still uses `emptyDir`.
+- Object storage must come from an existing S3-compatible service. A persistent volume StorageClass does not replace S3. This role never deploys, changes, or removes an object storage service.
+- Before writing connection Secrets, a Job checks that the required buckets exist. It creates missing buckets only when `gitlab_install_object_storage_create_buckets` is `true`.
+- Disabling `gitlab_install_object_storage_tls_verify` affects only the bucket check and backups. GitLab and its registry always verify S3 certificates, so use a trusted certificate or an in-cluster HTTP endpoint.
+- An installed GitLab keeps its connection Secrets, credentials, buckets, and data. MinIO resources created by earlier releases (`gitlab-object-storage`, `gitlab-minio`) are left running and untouched. The bucket check is skipped for installed GitLab unless bucket creation is authorized.
 - TLS mode `edge` uses the OpenShift ingress certificate. Other modes create or reuse a Secret and then configure the Route. A Secret alone does not configure the Route.
 - Disconnected installs must supply mirrored operator, chart, and workload images. Configurable image variables do not by themselves make the install disconnected-ready.
 - Existing chart versions, PVCs, Secrets, and endpoints are preserved. Requested changes that need a data migration fail with a clear message.
@@ -189,18 +212,22 @@ gitlab_install/
 │   └── main.yml
 ├── README.md
 ├── tasks/
+│   ├── configure-gitlab-object-storage.yml
 │   ├── configure-gitlab-tls.yml
 │   ├── delete-gitlab-operator.yml
 │   ├── ensure-gitlab-buckets.yml
 │   ├── install-gitlab-external-deps.yml
+│   ├── install-gitlab-olm-operator.yml
 │   ├── install-gitlab-operator.yml
 │   ├── main.yml
-│   ├── provision-gitlab-object-storage.yml
 │   ├── provision-gitlab-postgres.yml
 │   ├── provision-gitlab-redis.yml
 │   ├── recover-stuck-pods.yml
+│   ├── report-gitlab-operator.yml
 │   ├── resolve-gitlab-chart-version.yml
 │   ├── resolve-gitlab-install-contract.yml
+│   ├── resolve-gitlab-object-storage.yml
+│   ├── resolve-gitlab-olm-operator.yml
 │   └── wait-gitlab-ready.yml
 └── vars/
     └── main.yml

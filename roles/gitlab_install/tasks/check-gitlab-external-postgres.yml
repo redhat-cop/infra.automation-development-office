@@ -1,0 +1,129 @@
+---
+# yamllint disable rule:line-length
+# Read the external PostgreSQL version from inside the cluster. The query is
+# read-only. The temporary Pod and Secret are always removed.
+
+- name: Check external PostgreSQL compatibility
+  block:
+    - name: Remove an earlier PostgreSQL check Pod
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        state: absent
+        api_version: v1
+        kind: Pod
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+        wait: true
+        wait_timeout: 60
+
+    - name: Create a temporary Secret for the PostgreSQL check
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: gitlab-postgres-check
+            namespace: "{{ name_space }}"
+          type: Opaque
+          stringData:
+            PGPASSWORD: "{{ gitlab_install_postgres_password }}"
+      no_log: true
+
+    - name: Read the external PostgreSQL server version
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: gitlab-postgres-check
+            namespace: "{{ name_space }}"
+          spec:
+            restartPolicy: Never
+            activeDeadlineSeconds: 120
+            automountServiceAccountToken: false
+            containers:
+              - name: check
+                image: "{{ gitlab_install_pg_plan.image }}"
+                command:
+                  - /bin/sh
+                  - -c
+                  - >-
+                    psql -X -w -At -c 'SHOW server_version_num' > /dev/termination-log 2> /tmp/error
+                    || { cat /tmp/error > /dev/termination-log; exit 1; }
+                env:
+                  - {name: PGHOST, value: "{{ gitlab_install_pg_plan.host }}"}
+                  - {name: PGPORT, value: "{{ gitlab_install_pg_plan.port | string }}"}
+                  - {name: PGUSER, value: "{{ gitlab_install_admin_user | default('gitlab', true) }}"}
+                  - {name: PGDATABASE, value: gitlabhq_production}
+                  - {name: PGCONNECT_TIMEOUT, value: "20"}
+                envFrom:
+                  - secretRef:
+                      name: gitlab-postgres-check
+
+    - name: Wait for the PostgreSQL check
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+      register: gitlab_install_pg_check_pod
+      until: >-
+        (gitlab_install_pg_check_pod.resources | default([]) | first | default({})).status.phase
+        | default('') in ['Succeeded', 'Failed']
+      retries: 30
+      delay: 5
+      failed_when: false
+
+    - name: Record the PostgreSQL check result
+      ansible.builtin.set_fact:
+        gitlab_install_pg_check_output: >-
+          {{
+            (
+              (
+                (
+                  gitlab_install_pg_check_pod.resources | default([]) | first | default({})
+                ).status.containerStatuses | default([]) | first | default({})
+              ).state.terminated.message | default('')
+            ) | trim
+          }}
+      changed_when: false
+
+    - name: Fail when external PostgreSQL cannot be reached
+      ansible.builtin.fail:
+        msg: >-
+          Could not connect to external PostgreSQL at
+          {{ gitlab_install_pg_plan.host }}:{{ gitlab_install_pg_plan.port }} as user
+          {{ gitlab_install_admin_user | default('gitlab', true) }} on database gitlabhq_production.
+          {{ gitlab_install_pg_check_output | default('The check Pod did not finish.', true) }}
+          ADO stopped before creating GitLab dependencies.
+      when: >-
+        (gitlab_install_pg_check_pod.resources | default([]) | first | default({})).status.phase
+        | default('') != 'Succeeded'
+
+    - name: Compare the external PostgreSQL version with the chart
+      ansible.builtin.set_fact:
+        gitlab_install_pg_check: >-
+          {{
+            gitlab_install_pg_check_output
+            | infra.automation_development_office.gitlab_postgres_version_check(gitlab_install_chart_version)
+          }}
+      changed_when: false
+
+    - name: Require a compatible external PostgreSQL version
+      ansible.builtin.assert:
+        that:
+          - gitlab_install_pg_check.ok | bool
+        fail_msg: "{{ gitlab_install_pg_check.reason }} ADO stopped before creating GitLab dependencies."
+        success_msg: "{{ gitlab_install_pg_check.reason }}"
+  always:
+    - name: Remove the temporary PostgreSQL check resources
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        state: absent
+        api_version: v1
+        kind: "{{ item }}"
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+      loop: [Pod, Secret]

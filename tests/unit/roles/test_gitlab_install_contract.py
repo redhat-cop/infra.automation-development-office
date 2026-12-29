@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 INSTALL = ROOT / "roles/gitlab_install/tasks/install-gitlab-operator.yml"
 CONTRACT = ROOT / "roles/gitlab_install/tasks/resolve-gitlab-install-contract.yml"
 DEPS = ROOT / "roles/gitlab_install/tasks/install-gitlab-external-deps.yml"
-OBJECT = ROOT / "roles/gitlab_install/tasks/provision-gitlab-object-storage.yml"
+OBJECT = ROOT / "roles/gitlab_install/tasks/configure-gitlab-object-storage.yml"
 REDIS = ROOT / "roles/gitlab_install/tasks/provision-gitlab-redis.yml"
 DEFAULTS = ROOT / "roles/gitlab_install/defaults/main.yml"
 MAIN = ROOT / "roles/gitlab_install/tasks/main.yml"
@@ -25,13 +25,39 @@ def test_chart_discovery_still_runs_before_dependencies():
     assert "dryRun=All" in text
 
 
-def test_dedicated_object_storage_uses_pvc_and_secret_refs():
+def test_gitlab_does_not_deploy_or_delete_object_storage():
+    role = ROOT / "roles/gitlab_install"
     text = OBJECT.read_text(encoding="utf-8")
-    assert "emptyDir" in text  # existing emptyDir deployments fail instead of being reused
-    assert "persistentVolumeClaim" in text
-    assert "secretRef" in text
-    assert "MINIO_ROOT_PASSWORD" in text
-    assert "gitlab_install_root_password" not in text
+    assert "kind: Secret" in text
+    for forbidden in ("Deployment", "PersistentVolumeClaim", "kind: Service", "state: absent", "lookup('password'"):
+        assert forbidden not in text
+    resolve = (role / "tasks/resolve-gitlab-object-storage.yml").read_text(encoding="utf-8")
+    assert "kubernetes.core.k8s:" not in resolve
+    assert "method: POST" not in resolve
+    for path in (role / "tasks").glob("*.yml"):
+        body = path.read_text(encoding="utf-8")
+        assert "gitlab-object-storage-auth" not in body
+        assert "gitlab-minio" not in body
+        assert "ocp_minio" not in body
+    defaults = DEFAULTS.read_text(encoding="utf-8")
+    for retired in ("object_storage_mode", "object_storage_image", "object_storage_storage_", "gitlab_install_minio"):
+        assert retired not in defaults
+    assert "gitlab_install_object_storage_create_buckets: false" in defaults
+    assert "'buckets': gitlab_install_object_storage_resolution.buckets" in INSTALL.read_text(encoding="utf-8")
+
+
+def test_gitlab_has_no_provider_specific_integration():
+    # Guard against coupling GitLab to one S3 provider. Only Helm values that
+    # disable the chart-bundled service and legacy messages may name it.
+    role = ROOT / "roles/gitlab_install"
+    files = [DEFAULTS, *(role / "tasks").glob("*.yml"), ROOT / "plugins/filter/gitlab_install.py",
+             ROOT / "roles/bootstrap_generate_env_vars/files/overlay_preflight_component_values.py",
+             ROOT / "roles/bootstrap_resolve_component/files/components_defaults.yml"]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert "object_storage_use_minio" not in text and "object_storage_minio" not in text, path
+    for path in (role / "tasks").glob("*.yml"):
+        assert "minio" not in path.read_text(encoding="utf-8").lower(), path
 
 
 def test_redis_uses_pvc_and_secret():
@@ -56,13 +82,13 @@ def test_postgres_does_not_reuse_root_password():
 def test_chart10_dependencies_include_redis_and_object_storage():
     text = DEPS.read_text(encoding="utf-8")
     assert "provision-gitlab-redis.yml" in text
-    assert "provision-gitlab-object-storage.yml" in text
+    assert "configure-gitlab-object-storage.yml" in text
 
 
 def test_contract_lists_storage_classes_with_the_openshift_api():
     text = CONTRACT.read_text(encoding="utf-8")
     assert "/apis/storage.k8s.io/v1/storageclasses" in text
-    assert "/deployments/gitlab-object-storage" in text
+    assert "resolve-gitlab-object-storage.yml" in text
     assert "gitlab_chart_major" in text
 
 
@@ -74,5 +100,5 @@ def test_aap_and_standalone_share_gitlab_install_playbook():
     ).read_text(encoding="utf-8")
     assert "infra.automation_development_office.gitlab_install" in playbook
     assert "playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml" in jt
-    assert "gitlab_install_object_storage_mode" in playbook
+    assert "gitlab_install_object_storage_mode" not in playbook
     assert "gitlab_install_recover_stuck_pods" in playbook

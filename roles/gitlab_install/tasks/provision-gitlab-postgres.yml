@@ -3,6 +3,7 @@
 # Dedicated in-cluster PostgreSQL for GitLab (Grafana-style RHEL image).
 # Password is stored in Secret gitlab-db-secret and reused on reruns.
 # If a legacy gitlab-postgresql StatefulSet already exists, leave it in place.
+# An existing Deployment, its PVC, and its Secret are also left unchanged.
 
 - name: GitLab Postgres | Resolve names and storage
   ansible.builtin.set_fact:
@@ -114,6 +115,9 @@
         POSTGRESQL_USER: "{{ gitlab_install_pg_db_user }}"
         POSTGRESQL_PASSWORD: "{{ gitlab_install_pg_password }}"
         POSTGRESQL_DATABASE: "{{ gitlab_install_pg_db_name }}"
+  when: >-
+    (gitlab_install_pg_plan.mode | default('create')) != 'keep'
+    or (gitlab_install_pg_secret_info.resources | default([]) | length) == 0
   no_log: true
 
 - name: GitLab Postgres | Lookup legacy StatefulSet
@@ -136,6 +140,7 @@
         name: "{{ gitlab_install_pg_resource_name }}"
         namespace: "{{ name_space }}"
   when:
+    - (gitlab_install_pg_plan.mode | default('create')) != 'keep'
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 
@@ -158,6 +163,7 @@
           name: "{{ gitlab_install_pg_resource_name }}"
           namespace: "{{ name_space }}"
   when:
+    - (gitlab_install_pg_plan.mode | default('create')) != 'keep'
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 
@@ -211,6 +217,7 @@
           requests:
             storage: "{{ gitlab_install_pg_pvc_size }}"
   when:
+    - (gitlab_install_pg_plan.mode | default('create')) != 'keep'
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 
@@ -330,6 +337,7 @@
                 persistentVolumeClaim:
                   claimName: "{{ gitlab_install_pg_resource_name }}"
   when:
+    - (gitlab_install_pg_plan.mode | default('create')) != 'keep'
     - gitlab_install_database_provision | default(true) | bool
     - (gitlab_install_pg_sts_info.resources | default([]) | length) == 0
 

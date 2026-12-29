@@ -44,7 +44,6 @@
     name: gitlab-root-password-secret
     namespace: "{{ name_space }}"
   register: gitlab_install_root_secret
-  failed_when: false
   no_log: true
 
 - name: Create GitLab Root Password Secret when missing
@@ -62,13 +61,16 @@
   when: (gitlab_install_root_secret.resources | default([]) | length) == 0
   no_log: true
 
-- name: Install GitLab external dependencies for chart 10.x
+- name: Install GitLab external dependencies
   ansible.builtin.import_tasks: install-gitlab-external-deps.yml
-  when: gitlab_install_chart_version is version('10.0.0', '>=')
+  when: >-
+    gitlab_install_chart_version is version('10.0.0', '>=')
+    or (gitlab_install_chart9.mode | default('')) == 'external'
 
-- name: Provision dedicated GitLab PostgreSQL for chart 9.x
+- name: Keep dedicated PostgreSQL for an earlier chart 9.x install
   ansible.builtin.import_tasks: provision-gitlab-postgres.yml
   when:
+    - (gitlab_install_chart9.mode | default('')) != 'external'
     - gitlab_install_chart_version is version('10.0.0', '<')
     - gitlab_install_database_provision | default(true) | bool
     - not (gitlab_install_enable_postgresql | bool)
@@ -98,7 +100,12 @@
             else ('gitlab-redis' if (gitlab_install_redis_provision | default(true) | bool) else '')
           ),
           'redis_secret': 'gitlab-redis-secret' if (gitlab_install_redis_provision | default(true) | bool) else '',
-          'replicas': gitlab_install_replicas | default(1)
+          'replicas': gitlab_install_replicas | default(1),
+          'postgres_port': gitlab_install_postgres_port | default(5432),
+          'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
+          'chart9_external': (gitlab_install_chart9.mode | default('')) == 'external',
+          'buckets': gitlab_install_object_storage_resolution.buckets | default({}),
+          'object_storage_refs': gitlab_install_object_storage_resolution.refs | default({})
         }
         | infra.automation_development_office.gitlab_build_cr
       }}
