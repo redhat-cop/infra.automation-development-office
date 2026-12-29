@@ -74,8 +74,6 @@
           {{ gitlab_install_tls_mode | default(tls_mode) | default('edge') }}
         gitlab_install_redis_provision: >-
           {{ gitlab_install_redis_provision | default(true) }}
-        gitlab_install_recover_stuck_pods: >-
-          {{ gitlab_install_recover_stuck_pods | default(false) }}
     - name: ADO | Choose the GitLab Operator version
       ansible.builtin.include_role:
         name: infra.automation_development_office.gitlab_install

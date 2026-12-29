@@ -1,0 +1,10 @@
+---
+breaking_changes:
+  - >-
+    gitlab_install - Removed ``gitlab_install_recover_stuck_pods``. The role
+    no longer force-deletes pods and instead reports GitLab pods on
+    NotReady nodes.
+bugfixes:
+  - >-
+    gitlab_install - Validate an installed GitLab's object storage Secrets and
+    connection on rerun, and recreate missing Secrets from supplied S3 settings.

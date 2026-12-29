@@ -114,6 +114,10 @@
       Check the endpoint, keys, region, and addressing style, and confirm these buckets exist:
       {{ gitlab_install_object_storage_resolution.buckets.values() | list | join(', ') }}.
       ADO creates missing buckets only when gitlab_install_object_storage_create_buckets is true.
+      {{
+        'The installed GitLab connection was left unchanged. Restore the S3 service, then rerun.'
+        if gitlab_install_object_storage_resolution.action == 'preserve' else ''
+      }}
       Details: oc logs job/gitlab-bucket-ensure -n {{ name_space }}.
       {{
         gitlab_install_bucket_pods.resources

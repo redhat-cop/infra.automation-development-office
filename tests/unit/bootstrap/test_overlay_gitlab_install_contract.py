@@ -55,6 +55,7 @@ def test_retired_dedicated_mode_is_dropped(tmp_path: Path) -> None:
         "object_storage_image": "example.test/minio:1",
         "object_storage_storage_size": "20Gi",
         "tls_mode": "edge",
+        "recover_stuck_pods": True,
         "storage_size": "50Gi",
     })
     text = json.dumps(data)
@@ -65,7 +66,7 @@ def test_retired_dedicated_mode_is_dropped(tmp_path: Path) -> None:
     assert data["gitlab_install_object_storage_create_buckets"] is False
     assert data["gitlab_install_tls_mode"] == "edge"
     assert data["gitlab_install_storage_size"] == "50Gi"
-    assert data["gitlab_install_recover_stuck_pods"] is False
+    assert "recover_stuck_pods" not in text
     assert "unit-test-password" in vault_text
 
 

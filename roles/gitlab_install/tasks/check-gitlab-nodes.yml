@@ -1,0 +1,45 @@
+---
+# yamllint disable rule:line-length
+# Read-only. Report GitLab pods on unhealthy nodes. Repairing nodes is outside
+# GitLab installation, so nothing here deletes or changes pods.
+
+- name: GitLab nodes | Read pods in the GitLab namespace
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/pods"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200]
+    return_content: true
+  register: gitlab_install_node_check_pods
+  failed_when: false
+  no_log: true
+
+- name: GitLab nodes | Read cluster nodes
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/api/v1/nodes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200]
+    return_content: true
+  register: gitlab_install_node_check_nodes
+  failed_when: false
+  no_log: true
+  when: ((gitlab_install_node_check_pods.json | default({})).get('items', []) | length) > 0
+
+# Without permission to list nodes, the check is skipped and readiness still applies.
+- name: GitLab nodes | Fail when GitLab pods are on unhealthy nodes
+  ansible.builtin.fail:
+    msg: "{{ gitlab_install_node_report }}"
+  vars:
+    gitlab_install_node_report: >-
+      {{
+        (gitlab_install_node_check_pods.json | default({})).get('items', [])
+        | infra.automation_development_office.gitlab_node_problems(
+            (gitlab_install_node_check_nodes.json | default({})).get('items', [])
+          )
+      }}
+  when: gitlab_install_node_report | length > 0

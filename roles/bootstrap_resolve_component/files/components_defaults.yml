@@ -520,7 +520,6 @@ components_defaults:
     gitlab_install_tls_mode: edge
     gitlab_install_object_storage_create_buckets: false
     gitlab_install_redis_provision: true
-    gitlab_install_recover_stuck_pods: false
     gitlab_install_postgres_storage_size: 10Gi
     gitlab_install_redis_storage_size: 8Gi
 

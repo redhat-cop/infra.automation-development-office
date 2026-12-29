@@ -67,9 +67,12 @@ def test_redis_uses_pvc_and_secret():
     assert "emptyDir" in text  # existing emptyDir Redis fails instead of being reused
 
 
-def test_recover_stuck_pods_defaults_off():
-    assert "gitlab_install_recover_stuck_pods: false" in DEFAULTS.read_text(encoding="utf-8")
-    assert "default(false)" in MAIN.read_text(encoding="utf-8")
+def test_gitlab_install_never_force_deletes_pods():
+    assert "recover" not in MAIN.read_text(encoding="utf-8")
+    assert "recover_stuck_pods" not in DEFAULTS.read_text(encoding="utf-8")
+    for path in MAIN.parent.glob("*.yml"):
+        body = path.read_text(encoding="utf-8")
+        assert "grace_period_seconds" not in body and "recover_stuck" not in body, path
 
 
 def test_postgres_does_not_reuse_root_password():
@@ -101,4 +104,4 @@ def test_aap_and_standalone_share_gitlab_install_playbook():
     assert "infra.automation_development_office.gitlab_install" in playbook
     assert "playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml" in jt
     assert "gitlab_install_object_storage_mode" not in playbook
-    assert "gitlab_install_recover_stuck_pods" in playbook
+    assert "gitlab_install_recover_stuck_pods" not in playbook

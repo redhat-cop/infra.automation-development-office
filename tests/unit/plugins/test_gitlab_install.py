@@ -236,3 +236,38 @@ def test_public_image_is_disconnected_limitation():
     )
     assert report["ok"] is False
     assert report["limitations"]
+
+
+def lookups(helper, params, **override):
+    docs = helper.gitlab_object_storage_secrets({**S3, "tls_verify": False})
+    out = []
+    for item in helper.gitlab_existing_object_storage(params["existing_cr"])["secrets"]:
+        status = override.get(item["document"], 200)
+        body = secret(**{item["key"]: docs[item["document"]]}) if status == 200 else {}
+        out.append({"item": item, "status": status, "json": body})
+    return out
+
+
+def test_installed_secrets_are_validated():
+    helper = load()
+    params = installed()
+    resolve = lambda extra=None, **o: helper.gitlab_resolve_object_storage(
+        {**params, **(extra or {}), "lookups": lookups(helper, params, **o)})
+    kept = resolve()
+    assert kept["action"] == "preserve" and kept["write"] == [] and kept["check_buckets"]
+    assert kept["tls_verify"] is False
+    assert resolve(registry=404)["write"] == ["registry"]
+    assert "HTTP 403" in resolve(S3, connection=403)["reason"]
+    assert resolve(connection=404)["ok"] is False
+    restored = resolve(S3, connection=404)
+    assert restored["write"] == ["connection"] and "registry" in restored["refs"]
+    assert resolve({**S3, "buckets": {"lfs": "other-lfs"}}, connection=404)["ok"] is False
+
+
+def test_node_problems_only_for_affected_pods():
+    helper = load()
+    nodes = [{"metadata": {"name": "a"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+             {"metadata": {"name": "b"}, "status": {"conditions": [{"type": "Ready", "status": "False"}]}}]
+    pod = lambda n: {"metadata": {"name": "p"}, "spec": {"nodeName": n}, "status": {"phase": "Running"}}
+    assert helper.gitlab_node_problems([pod("a")], nodes) == ""
+    assert "oc describe node" in helper.gitlab_node_problems([pod("b")], nodes)

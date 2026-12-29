@@ -36,7 +36,7 @@ CHARTS = {
 }
 PLURALS = {"subscriptions": "Subscription", "clusterserviceversions": "ClusterServiceVersion",
            "installplans": "InstallPlan", "gitlabs": "GitLab", "secrets": "Secret",
-           "deployments": "Deployment",
+           "deployments": "Deployment", "pods": "Pod", "nodes": "Node",
            "persistentvolumeclaims": "PersistentVolumeClaim"}
 APP = {"root_password": "SYNTHETIC-root"}
 S3 = {"gitlab_install_object_storage_endpoint": "https://s3.example.test",
@@ -70,6 +70,7 @@ class Cluster:
         self.extra_plan_csv, self.catalog_status = extra_plan_csv, catalog_status
         self.version = ""
         self.pg_version = "170006"
+        self.s3_up = True
         # An unrelated pending InstallPlan that must never be approved.
         self.put(obj("InstallPlan", "install-other", spec={"approved": False, "clusterServiceVersionNames": ["other.v1.0.0"]},
                      status={"phase": "RequiresApproval"}))
@@ -141,6 +142,8 @@ class Cluster:
             item["data"] = {k: base64.b64encode(str(v).encode()).decode() for k, v in item.pop("stringData").items()}
         item["status"] = {"phase": "Running" if kind == "GitLab" else "Active", "succeeded": 1,
                           "replicas": 1, "availableReplicas": 1}
+        if kind == "Job" and not self.s3_up:
+            item["status"] = {"failed": 1}
         if kind == "Pod":
             item["status"] = {"phase": "Succeeded" if self.pg_version.isdigit() else "Failed",
                               "containerStatuses": [{"state": {"terminated": {"message": self.pg_version + "\n"}}}]}

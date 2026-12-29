@@ -2357,9 +2357,10 @@ def merge_component(component, cfg):
                 vars_data["gitlab_install_object_storage_create_buckets"] = as_bool(
                     public_values.get("object_storage_create_buckets"), False
                 )
-                vars_data["gitlab_install_recover_stuck_pods"] = as_bool(
-                    public_values.get("recover_stuck_pods"), False
-                )
+                # Pod recovery is retired from GitLab installation.
+                for target in (vars_data, gitlab_env, gitlab_cfg):
+                    target.pop("recover_stuck_pods", None)
+                    target.pop("gitlab_install_recover_stuck_pods", None)
                 connectivity = str(
                     preflight.get("connectivity")
                     or preflight.get("deployment_mode")

@@ -1,6 +1,10 @@
 # yamllint disable rule:line-length
 # Chart 10 external PostgreSQL, Redis, and object storage.
 
+# Check S3 first so an unavailable service stops the run before other dependencies change.
+- name: Configure GitLab object storage
+  ansible.builtin.import_tasks: configure-gitlab-object-storage.yml
+
 - name: Provision dedicated GitLab PostgreSQL
   ansible.builtin.import_tasks: provision-gitlab-postgres.yml
   when: gitlab_install_database_provision | default(true) | bool
@@ -38,6 +42,3 @@
   when:
     - not (gitlab_install_redis_provision | default(true) | bool)
     - (gitlab_install_redis_host | default('') | string | trim | length) == 0
-
-- name: Configure GitLab object storage
-  ansible.builtin.import_tasks: configure-gitlab-object-storage.yml

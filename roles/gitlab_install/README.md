@@ -76,7 +76,6 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_tls_crt` | Manual certificate PEM. Required only for `manual`. |
 | `gitlab_install_tls_key` | Manual private key PEM. Required only for `manual`. |
 | `gitlab_install_disconnected` | When `true`, public dependency images must be overridden with mirrored pins. Default: `false`. |
-| `gitlab_install_recover_stuck_pods` | When `true`, force-delete GitLab pods that are Terminating on NotReady nodes. Default: `false`. Set only when recovery is explicitly authorized. |
 | `gitlab_install_postgres_reset_data` | When `true`, delete the `gitlab-postgresql` Deployment and PVC before recreate. Default: `false`. |
 
 ### Auth via environment (optional)
@@ -160,7 +159,9 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
 - Object storage must come from an existing S3-compatible service. A persistent volume StorageClass does not replace S3. This role never deploys, changes, or removes an object storage service.
 - Before writing connection Secrets, a Job checks that the required buckets exist. It creates missing buckets only when `gitlab_install_object_storage_create_buckets` is `true`.
 - Disabling `gitlab_install_object_storage_tls_verify` affects only the bucket check and backups. GitLab and its registry always verify S3 certificates, so use a trusted certificate or an in-cluster HTTP endpoint.
-- An installed GitLab keeps its connection Secrets, credentials, buckets, and data. MinIO resources created by earlier releases (`gitlab-object-storage`, `gitlab-minio`) are left running and untouched. The bucket check is skipped for installed GitLab unless bucket creation is authorized.
+- An installed GitLab keeps its connection Secrets, credentials, buckets, and data. MinIO resources created by earlier releases (`gitlab-object-storage`, `gitlab-minio`) are left running and untouched. Every rerun validates the referenced Secrets and checks the installed connection from inside the cluster. An unavailable service stops the run and leaves the connection unchanged. Connections without an explicit endpoint and static keys are kept without that check.
+- If an installed GitLab's connection Secret is missing, supply the S3 endpoint and keys it used. The role recreates only the missing Secrets and refuses an endpoint or bucket that differs from surviving settings. A missing registry or backup Secret is recreated from the installed connection. Existing Secrets are never overwritten.
+- If GitLab pods are on NotReady or unreachable nodes, the role stops and names the pods and nodes. It never repairs nodes or force-deletes pods. The check is skipped when the credentials cannot list nodes.
 - TLS mode `edge` uses the OpenShift ingress certificate. Other modes create or reuse a Secret and then configure the Route. A Secret alone does not configure the Route.
 - Disconnected installs must supply mirrored operator, chart, and workload images. Configurable image variables do not by themselves make the install disconnected-ready.
 - Existing chart versions, PVCs, Secrets, and endpoints are preserved. Requested changes that need a data migration fail with a clear message.
@@ -212,6 +213,7 @@ gitlab_install/
 │   └── main.yml
 ├── README.md
 ├── tasks/
+│   ├── check-gitlab-nodes.yml
 │   ├── configure-gitlab-object-storage.yml
 │   ├── configure-gitlab-tls.yml
 │   ├── delete-gitlab-operator.yml
@@ -222,7 +224,6 @@ gitlab_install/
 │   ├── main.yml
 │   ├── provision-gitlab-postgres.yml
 │   ├── provision-gitlab-redis.yml
-│   ├── recover-stuck-pods.yml
 │   ├── report-gitlab-operator.yml
 │   ├── resolve-gitlab-chart-version.yml
 │   ├── resolve-gitlab-install-contract.yml

@@ -24,11 +24,18 @@
   register: gitlab_install_ready_pods
   failed_when: false
 
+- name: Check nodes when GitLab did not become ready
+  ansible.builtin.import_tasks: check-gitlab-nodes.yml
+  when: >-
+    (gitlab_install_ready_cr.json.status.phase | default('') | lower) not in ['running', 'ready']
+
 - name: Fail when GitLab did not become ready
   ansible.builtin.fail:
     msg: >-
       GitLab custom resource in {{ name_space }} did not become Running.
       Phase: {{ gitlab_install_ready_cr.json.status.phase | default('unknown') }}.
+      Inspect with 'oc describe gitlab gitlab -n {{ name_space }}' and
+      'oc get events -n {{ name_space }}', correct the cause, then rerun.
       {{
         gitlab_install_ready_pods.resources
         | default([])

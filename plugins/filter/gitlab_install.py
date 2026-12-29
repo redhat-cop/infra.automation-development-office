@@ -655,13 +655,50 @@ def gitlab_sanitize_pod_status(pods: Any) -> list[dict[str, str]]:
                 waiting = _text(wait.get("reason"))
                 message = _text(wait.get("message"))
                 break
+        if not waiting:
+            for condition in status.get("conditions") or []:
+                condition = _as_dict(condition)
+                if condition.get("type") == "PodScheduled" and condition.get("status") == "False":
+                    waiting = _text(condition.get("reason"))
+                    message = _text(condition.get("message"))
         summary.append({
             "name": _text(meta.get("name")),
-            "phase": _text(status.get("phase")) or "Unknown",
+            "phase": "Terminating" if meta.get("deletionTimestamp") else _text(status.get("phase")) or "Unknown",
             "reason": waiting or _text(status.get("reason")),
             "message": message,
         })
     return summary
+
+
+def gitlab_node_problems(pods: Any, nodes: Any) -> str:
+    """Describe GitLab pods on NotReady or unreachable nodes. Read-only."""
+    down = set()
+    for node in nodes if isinstance(nodes, list) else []:
+        node = _as_dict(node)
+        conditions = [_as_dict(c) for c in _as_dict(node.get("status")).get("conditions") or []]
+        ready = next((_text(c.get("status")) for c in conditions if c.get("type") == "Ready"), "")
+        taints = {_text(_as_dict(t).get("key")) for t in _as_dict(node.get("spec")).get("taints") or []}
+        if ready != "True" or taints & {"node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready"}:
+            down.add(_text(_as_dict(node.get("metadata")).get("name")))
+    affected, names = [], set()
+    for pod in pods if isinstance(pods, list) else []:
+        pod = _as_dict(pod)
+        node = _text(_as_dict(pod.get("spec")).get("nodeName"))
+        phase = _text(_as_dict(pod.get("status")).get("phase"))
+        if node in down and phase not in {"Succeeded", "Failed"}:
+            meta = _as_dict(pod.get("metadata"))
+            state = "Terminating" if meta.get("deletionTimestamp") else phase or "Unknown"
+            affected.append(f"{_text(meta.get('name'))} ({state}) on node {node}")
+            names.add(node)
+    if not affected:
+        return ""
+    return (
+        "OpenShift infrastructure is not ready. These GitLab pods are on NotReady or "
+        f"unreachable nodes: {', '.join(affected)}. GitLab installation does not repair "
+        "nodes or force-delete pods. Ask a cluster administrator to inspect "
+        f"{', '.join(sorted(names))} with 'oc describe node <node>' and restore node health, "
+        "then rerun."
+    )
 
 
 def gitlab_existing_cr_facts(existing: Any) -> dict[str, str]:
@@ -771,14 +808,48 @@ def gitlab_existing_object_storage(existing: Any) -> dict[str, Any]:
         "registry": _as_dict(_as_dict(values.get("registry")).get("storage")),
         "backup": _as_dict(backup.get("config")),
     }
+    found = {
+        name: {"secret": _text(ref.get("secret")), "key": _text(ref.get("key"))}
+        for name, ref in refs.items()
+        if _text(ref.get("secret"))
+    }
     return {
         "buckets": {key: value for key, value in buckets.items() if value},
-        "refs": {
-            name: {"secret": _text(ref.get("secret")), "key": _text(ref.get("key"))}
-            for name, ref in refs.items()
-            if _text(ref.get("secret"))
-        },
+        "refs": found,
+        "secrets": [
+            {
+                "document": name,
+                "name": found.get(name, {}).get("secret") or secret,
+                "key": found.get(name, {}).get("key") or key,
+            }
+            for name, (secret, key) in OBJECT_SECRETS.items()
+        ],
     }
+
+
+OBJECT_SECRETS = {
+    "connection": ("gitlab-object-storage", "connection"),
+    "registry": ("gitlab-registry-storage", "config"),
+    "backup": ("gitlab-backup-storage", "config"),
+}
+
+
+def _ini(text: str) -> dict[str, str]:
+    pairs = (line.split("=", 1) for line in text.splitlines() if "=" in line)
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def _surviving_endpoint(registry: str, backup: str) -> str:
+    """Endpoint recorded by a registry or backup Secret that still exists."""
+    s3 = _as_dict(_load_yaml(registry).get("s3"))
+    endpoint = _text(s3.get("regionendpoint") or s3.get("endpoint"))
+    if endpoint:
+        return gitlab_s3_endpoint(endpoint) or endpoint
+    ini = _ini(backup)
+    if ini.get("host_base"):
+        scheme = "https" if _flag(ini.get("use_https"), True) else "http"
+        return gitlab_s3_endpoint(f"{scheme}://{ini['host_base']}")
+    return ""
 
 
 def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
@@ -809,6 +880,9 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
         "create_buckets": _flag(data.get("create_buckets")),
         "buckets": gitlab_required_buckets({**installed["buckets"], **requested_buckets}),
         "refs": refs,
+        "secrets": installed["secrets"],
+        "write": [],
+        "check_buckets": True,
     }
 
     def fail(reason: str) -> dict[str, Any]:
@@ -839,13 +913,40 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
                 "https://s3.example.com or http://s3.example.com:9000."
             )
 
-    connection_ref = refs.get("connection") or {
-        "secret": "gitlab-object-storage",
-        "key": "connection",
-    }
+    targets = {item["document"]: item for item in installed["secrets"]}
+    connection_ref = {"secret": targets["connection"]["name"], "key": targets["connection"]["key"]}
     current_text = _secret_text(data.get("connection_secret"), connection_ref["key"])
+
+    # lookups: [{item: {document, name, key}, status, json}] from the read-only Secret reads.
+    status, docs = {}, {}
+    for lookup in data.get("lookups") or []:
+        item = _as_dict(_as_dict(lookup).get("item"))
+        name = _text(item.get("document"))
+        if name not in targets or lookup.get("skipped"):
+            continue
+        status[name] = int(lookup.get("status") or 0)
+        docs[name] = _secret_text(lookup.get("json"), targets[name]["key"])
+        if status[name] not in (200, 404):
+            return fail(
+                f"Could not read object storage Secret {targets[name]['name']} "
+                f"(HTTP {status[name]}). Check access to Secrets in the GitLab namespace, then rerun."
+            )
+        if status[name] == 200 and not docs[name]:
+            return fail(
+                f"Object storage Secret {targets[name]['name']} has no usable key "
+                f"'{targets[name]['key']}'. ADO does not overwrite it. Correct that Secret, then rerun."
+            )
+    if "connection" in status:
+        current_text = docs["connection"]
+    absent = [name for name in OBJECT_SECRETS if status.get(name) == 404]
+
     if existing_cr and current_text:
         current = _load_yaml(current_text)
+        if not current:
+            return fail(
+                f"Object storage Secret {connection_ref['secret']} does not contain a valid "
+                "connection document. ADO does not overwrite it. Correct that Secret, then rerun."
+            )
         current_raw = _text(current.get("endpoint"))
         current_endpoint = gitlab_s3_endpoint(current_raw) or current_raw
         # Older releases ignored the scheme and appended a separate port.
@@ -869,25 +970,65 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
                     f"Existing GitLab {key} bucket is {old}. The requested value {name} "
                     "requires a migration. ADO does not migrate GitLab data automatically."
                 )
+        checkable = bool(
+            gitlab_s3_endpoint(current_raw)
+            and _text(current.get("aws_access_key_id"))
+            and _text(current.get("aws_secret_access_key"))
+        )
+        if absent and not checkable and any(name in refs for name in absent):
+            return fail(
+                "Missing object storage Secret "
+                f"{', '.join(targets[name]['name'] for name in absent)}. ADO cannot recreate it "
+                "from this connection. Restore that Secret, then rerun."
+            )
+        note = "" if checkable else (
+            " ADO did not test this connection because it has no explicit endpoint and static keys."
+        )
         return {
             **result,
             "ok": True,
             "action": "preserve",
             "reason": (
                 f"Keeping the installed GitLab object storage connection "
-                f"({current_raw or connection_ref['secret']})."
+                f"({current_raw or connection_ref['secret']}).{note}"
             ),
+            "check_buckets": checkable,
+            "write": absent if checkable else [],
+            "tls_verify": result["tls_verify"] and _flag(_ini(docs.get("backup", "")).get("check_ssl_certificate"), True),
             "endpoint": current_endpoint,
             "access_key": _text(current.get("aws_access_key_id")),
             "secret_key": _text(current.get("aws_secret_access_key")),
             "region": _text(current.get("region")) or "us-east-1",
             "path_style": _flag(current.get("path_style"), True),
         }
-    if existing_cr and "connection" in refs:
+    restore = bool(existing_cr) and status.get("connection") == 404
+    if existing_cr and "connection" in refs and not restore:
         return fail(
             f"Existing GitLab uses object storage Secret {connection_ref['secret']}, "
             "which could not be read. Restore that Secret, then rerun."
         )
+    if restore and "connection" in refs and (keep_existing or not (endpoint or access or secret)):
+        return fail(
+            f"The installed GitLab is missing object storage Secret {connection_ref['secret']}. "
+            "Restore that Secret, or enter the S3 endpoint and keys GitLab used so ADO can "
+            "recreate it."
+        )
+    if restore:
+        # Only missing Secrets are written. Surviving settings bound the new values.
+        previous = _surviving_endpoint(docs.get("registry", ""), docs.get("backup", ""))
+        if endpoint and previous and endpoint != previous:
+            return fail(
+                f"Existing GitLab object storage endpoint is {previous}. "
+                f"The requested value {endpoint} requires a migration. ADO does not "
+                "migrate GitLab data automatically."
+            )
+        for key, name in requested_buckets.items():
+            old = installed["buckets"].get(key)
+            if old and old != name:
+                return fail(
+                    f"Existing GitLab {key} bucket is {old}. The requested value {name} "
+                    "requires a migration. ADO does not migrate GitLab data automatically."
+                )
 
     if keep_existing:
         return fail(
@@ -926,11 +1067,17 @@ def gitlab_resolve_object_storage(params: Any) -> dict[str, Any]:
         **result,
         "ok": True,
         "action": "configure",
-        "reason": f"GitLab will use existing S3-compatible storage at {endpoint}.",
+        "reason": (
+            f"Recreating missing GitLab object storage Secrets for {endpoint}: "
+            f"{', '.join(targets[name]['name'] for name in absent)}."
+            if restore else f"GitLab will use existing S3-compatible storage at {endpoint}."
+        ),
         "endpoint": endpoint,
         "access_key": access,
         "secret_key": secret,
-        "refs": {},
+        "refs": refs if restore else {},
+        "secrets": installed["secrets"] if restore else gitlab_existing_object_storage({})["secrets"],
+        "write": absent if restore else list(OBJECT_SECRETS),
     }
 
 
@@ -1020,6 +1167,7 @@ class FilterModule:
             "gitlab_postgres_plan": gitlab_postgres_plan,
             "gitlab_postgres_version_check": gitlab_postgres_version_check,
             "gitlab_sanitize_pod_status": gitlab_sanitize_pod_status,
+            "gitlab_node_problems": gitlab_node_problems,
             "gitlab_existing_cr_facts": gitlab_existing_cr_facts,
             "gitlab_s3_endpoint": gitlab_s3_endpoint,
             "gitlab_existing_object_storage": gitlab_existing_object_storage,

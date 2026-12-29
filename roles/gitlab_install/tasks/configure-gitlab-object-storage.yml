@@ -7,8 +7,7 @@
 - name: GitLab object storage | Check required buckets
   ansible.builtin.import_tasks: ensure-gitlab-buckets.yml
   when: >-
-    gitlab_install_object_storage_resolution.action == 'configure'
-    or (gitlab_install_object_storage_resolution.create_buckets | bool)
+    gitlab_install_object_storage_resolution.check_buckets | bool
 
 - name: GitLab object storage | Render connection documents
   ansible.builtin.set_fact:
@@ -17,19 +16,7 @@
   changed_when: false
   no_log: true
 
-- name: GitLab object storage | Look up installed connection Secrets
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Secret
-    name: "{{ item }}"
-    namespace: "{{ name_space }}"
-  loop:
-    - gitlab-object-storage
-    - gitlab-registry-storage
-    - gitlab-backup-storage
-  register: gitlab_install_object_secrets_lookup
-  no_log: true
-
+# For an installed GitLab, only Secrets confirmed missing are written.
 - name: GitLab object storage | Write connection Secrets
   kubernetes.core.k8s:
     validate_certs: "{{ gitlab_install_validate_certs }}"
@@ -41,21 +28,8 @@
         namespace: "{{ name_space }}"
       type: Opaque
       stringData: "{{ {item.key: gitlab_install_object_documents[item.document]} }}"
-  loop:
-    - {name: gitlab-object-storage, key: connection, document: connection}
-    - {name: gitlab-registry-storage, key: config, document: registry}
-    - {name: gitlab-backup-storage, key: config, document: backup}
+  loop: "{{ gitlab_install_object_storage_resolution.secrets }}"
   loop_control:
     label: "{{ item.name }}"
-  when: >-
-    gitlab_install_object_storage_resolution.action == 'configure'
-    or (
-      item.document not in gitlab_install_object_storage_resolution.refs
-      and item.name not in (
-        gitlab_install_object_secrets_lookup.results | map(attribute='resources') | flatten
-        | map(attribute='metadata.name') | list
-      )
-      and gitlab_install_object_storage_resolution.endpoint | length > 0
-      and gitlab_install_object_storage_resolution.access_key | length > 0
-    )
+  when: item.document in gitlab_install_object_storage_resolution.write
   no_log: true

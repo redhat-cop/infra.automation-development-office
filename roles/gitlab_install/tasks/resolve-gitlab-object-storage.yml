@@ -14,23 +14,24 @@
   changed_when: false
   no_log: true
 
-- name: GitLab object storage | Read the installed connection Secret
+- name: GitLab object storage | Read the installed connection Secrets
   ansible.builtin.uri:
-    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/secrets/{{ gitlab_install_object_secret_name }}"
+    url: "{{ gitlab_install_api_host }}/api/v1/namespaces/{{ name_space }}/secrets/{{ item.name }}"
     method: GET
     headers:
       Authorization: "Bearer {{ gitlab_install_api_token }}"
     validate_certs: "{{ gitlab_install_validate_certs }}"
     status_code: [200, 404]
     return_content: true
-  vars:
-    gitlab_install_object_secret_name: >-
-      {{
-        (
-          gitlab_install_object_existing_cr
-          | infra.automation_development_office.gitlab_existing_object_storage
-        ).refs.connection.secret | default('gitlab-object-storage')
-      }}
+  loop: >-
+    {{
+      (
+        gitlab_install_object_existing_cr
+        | infra.automation_development_office.gitlab_existing_object_storage
+      ).secrets
+    }}
+  loop_control:
+    label: "{{ item.name }}"
   register: gitlab_install_object_connection_lookup
   failed_when: false
   no_log: true
@@ -43,7 +44,7 @@
         {
           'chart_version': gitlab_install_chart_version | default(''),
           'existing_cr': gitlab_install_object_existing_cr,
-          'connection_secret': gitlab_install_object_connection_lookup.json | default({}),
+          'lookups': gitlab_install_object_connection_lookup.results | default([]),
           'endpoint': gitlab_install_object_storage_endpoint | default(''),
           'legacy_port': gitlab_install_object_storage_port | default(9000),
           'legacy_tls': gitlab_install_object_storage_tls | default(false),

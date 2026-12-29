@@ -62,6 +62,10 @@
   failed_when: false
   no_log: true
 
+- name: Check nodes hosting an installed GitLab
+  ansible.builtin.import_tasks: check-gitlab-nodes.yml
+  when: (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+
 - name: Record the requested GitLab storage class
   ansible.builtin.set_fact:
     gitlab_install_storage_class_requested: "{{ gitlab_install_storage_class | default('') | string | trim }}"
