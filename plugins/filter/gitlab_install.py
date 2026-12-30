@@ -185,7 +185,8 @@ def gitlab_image_report(images: Any, disconnected: Any = False) -> dict[str, Any
     return report
 
 
-def gitlab_storage_suitable(storage_class: Any, component: str = "gitaly") -> dict[str, Any]:
+def gitlab_storage_suitable(storage_class: Any, component: str = "gitaly",
+                            allow_unsupported_nfs: Any = False) -> dict[str, Any]:
     item = _as_dict(storage_class)
     name = _text(item.get("metadata", {}).get("name") or item.get("name"))
     if not name:
@@ -195,6 +196,16 @@ def gitlab_storage_suitable(storage_class: Any, component: str = "gitaly") -> di
         }
     provisioner = _text(item.get("provisioner"))
     if "nfs" in provisioner.lower():
+        if component == "gitaly" and _flag(allow_unsupported_nfs):
+            return {
+                "ok": True,
+                "unsupported_nfs": True,
+                "reason": (
+                    f"Using NFS StorageClass {name} ({provisioner}) for Gitaly because "
+                    "gitlab_install_allow_unsupported_nfs is enabled. GitLab does not support "
+                    "Gitaly on NFS. Performance, locking, and data integrity issues may occur."
+                ),
+            }
         if component == "gitaly":
             return {
                 "ok": False,

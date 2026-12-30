@@ -47,7 +47,8 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_operator_channel` | Operator channel. Empty uses `stable`, or the catalog default. |
 | `gitlab_install_operator_only` | Stop the generated playbook after the operator is ready and report supported charts. Default: `false`. |
 | `gitlab_install_chart_version` | GitLab chart version. Default: `auto`. Existing GitLab keeps its installed chart version. |
-| `gitlab_install_storage_class` | StorageClass for Gitaly. NFS is refused. When empty, the role uses the existing GitLab class, the class of the existing Gitaly PVC, or the single cluster default. |
+| `gitlab_install_storage_class` | StorageClass for Gitaly. NFS is refused by default. When empty, the role uses the existing GitLab class, the class of the existing Gitaly PVC, or the single cluster default. |
+| `gitlab_install_allow_unsupported_nfs` | Accept an NFS StorageClass for Gitaly. Default: `false`. Preflight sets it from **Allow NFS for Gitaly** (`component_config.gitlab.allow_unsupported_nfs`). |
 | `gitlab_install_storage_size` | Gitaly persistent volume size. Default: `50Gi`. |
 | `gitlab_install_object_storage_endpoint` | Full URL of an existing S3-compatible service, such as `https://s3.example.com`. Required for new installs. Leave empty on reruns to keep the installed connection. |
 | `gitlab_install_object_storage_access_key` | S3 access key. Stored in a Secret. |
@@ -159,7 +160,8 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
 - Existing PostgreSQL Deployments, PVCs, and credentials are left unchanged. The role never upgrades, migrates, or resets a database.
 - The chart 9.x values were rendered with Helm against charts 9.0.0 and 9.11.4. They have not been verified on a live cluster. Charts older than 9 are refused for new installs.
 - A chart 9.x GitLab installed by an earlier release keeps its bundled dependencies.
-- Gitaly needs block storage or another filesystem with reliable POSIX file locking. The role refuses a StorageClass whose provisioner contains `nfs`. PostgreSQL and Redis may use a different class, including NFS. The role does not provision storage. An existing Gitaly PVC (`repo-data-gitlab-gitaly-0`) keeps its class.
+- Gitaly needs block storage or another filesystem with reliable POSIX file locking. By default the role refuses a StorageClass whose provisioner contains `nfs`. PostgreSQL and Redis may use a different class, including NFS. The role does not provision storage. An existing Gitaly PVC (`repo-data-gitlab-gitaly-0`) keeps its class.
+- `gitlab_install_allow_unsupported_nfs: true` accepts an NFS StorageClass for Gitaly and records that choice in the job output. GitLab does [not support NFS for repository storage](https://docs.gitlab.com/administration/nfs/), and performance, file locking, and data integrity problems may occur. Use it only for non-critical testing. Gitaly keeps a persistent `ReadWriteOnce` volume. Every other check still applies, including the refusal to move an existing volume, and reruns need the same setting. For supported storage, use a block-backed StorageClass such as OpenShift Data Foundation Ceph RBD, LVM Storage, or your cloud provider's block storage. The override was validated by rendering charts 9.x and 10.x with Helm and has not been verified on a live cluster.
 - Persistent GitLab data uses PVCs. The role fails if an existing Redis Deployment still uses `emptyDir`.
 - Object storage must come from an existing S3-compatible service. A persistent volume StorageClass does not replace S3. This role never deploys, changes, or removes an object storage service.
 - Before writing connection Secrets, a Job checks that the required buckets exist. It creates missing buckets only when `gitlab_install_object_storage_create_buckets` is `true`.

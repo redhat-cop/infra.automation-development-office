@@ -2353,6 +2353,10 @@ def merge_component(component, cfg):
                 for s3_key, s3_value in s3_vars.items():
                     vars_data[f"gitlab_install_object_storage_{s3_key}"] = s3_value
                     gitlab_env[f"gitlab_install_object_storage_{s3_key}"] = s3_value
+                # Always written, so turning the override off also clears an earlier opt-in.
+                allow_nfs = as_bool(public_values.get("allow_unsupported_nfs"), False)
+                vars_data["gitlab_install_allow_unsupported_nfs"] = allow_nfs
+                gitlab_env["gitlab_install_allow_unsupported_nfs"] = allow_nfs
                 vars_data["gitlab_install_redis_provision"] = as_bool(
                     public_values.get("redis_provision"), True
                 )

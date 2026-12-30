@@ -170,3 +170,13 @@ def test_deployment_mode_disconnected_is_generated(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr + result.stdout
     data = yaml.safe_load((env_dir / "vars_gitlab.yml").read_text(encoding="utf-8"))
     assert data["gitlab_install_disconnected"] is True
+
+
+def test_nfs_override_is_generated(tmp_path: Path) -> None:
+    for index, (extra, expected) in enumerate([({}, False), ({"allow_unsupported_nfs": False}, False),
+                                               ({"allow_unsupported_nfs": True}, True)]):
+        work = tmp_path / str(index)
+        work.mkdir()
+        data, _vault = run_overlay(work, {"root_password": "unit-test-password", "storage": "shared", **extra})
+        assert data["gitlab_install_allow_unsupported_nfs"] is expected
+        assert data["components_env"]["gitlab"]["gitlab_install_allow_unsupported_nfs"] is expected

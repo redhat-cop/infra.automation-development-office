@@ -135,3 +135,28 @@ def test_check_resources_and_credentials_stay_private(run, cluster, ansible):
     assert code == 0, out
     assert not cluster.list("Pod") and not cluster.get("Secret", "gitlab-postgres-check")
     assert not [value for value in hidden if value in out]
+
+
+@pytest.mark.parametrize("ansible,version", [(ex.VERSIONS[0], {}), (ex.VERSIONS[-1], {**ex.pin("3.0.0"), "gitlab_install_chart_version": "9.11.4"})])
+def test_nfs_override_relaxes_only_the_gitaly_check(run, cluster, ansible, version):
+    cluster.storage_classes = [ex.storage_class("shared", "nfs.csi.k8s.io"), ex.storage_class("other", "nfs.csi.k8s.io")]
+    allow = {**FULL, **version, "gitlab_install_allow_unsupported_nfs": True}
+    chosen = {**allow, "gitlab_install_storage_class": "shared"}
+    for extra, message in [
+        ({**chosen, "gitlab_install_allow_unsupported_nfs": False}, "GitLab does not support Gitaly on NFS"),
+        (allow, "GitLab needs a StorageClass"),
+        ({**ex.APP, **version, "gitlab_install_allow_unsupported_nfs": True, "gitlab_install_storage_class": "shared"}, "object storage"),
+        ({**chosen, "gitlab_install_postgres_image": "mirror.example.test/postgresql-14:1"}, "is not compatible"),
+    ]:
+        code, out = run(extra, ansible)
+        assert code != 0 and message in out, out
+        assert ex.kinds(cluster) <= {"Namespace", "OperatorGroup", "Subscription", "Approve"}
+    code, out = run(chosen, ansible)
+    assert code == 0 and "Using NFS StorageClass shared" in out, out
+    persistence = ex.chart(cluster)["values"]["gitlab"]["gitaly"]["persistence"]
+    assert persistence == {"enabled": True, "size": "50Gi", "storageClass": "shared"}
+    cluster.put(ex.obj("PersistentVolumeClaim", "repo-data-gitlab-gitaly-0", spec={"storageClassName": "shared"}))
+    code, out = run(chosen, ansible)
+    assert code == 0, out
+    code, out = run({**chosen, "gitlab_install_storage_class": "other"}, ansible)
+    assert code != 0 and "requires a migration" in out, out

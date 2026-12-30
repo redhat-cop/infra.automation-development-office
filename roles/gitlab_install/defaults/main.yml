@@ -9,6 +9,8 @@ gitlab_install_validate_certs: false
 gitlab_install_hostname: "{{ hostname | default('') }}"
 gitlab_install_storage_size: "50Gi"
 gitlab_install_storage_class: ""
+# true accepts an NFS StorageClass for Gitaly. GitLab does not support that.
+gitlab_install_allow_unsupported_nfs: false
 gitlab_install_tls_mode: edge
 gitlab_install_tls_crt: ""
 gitlab_install_tls_key: ""

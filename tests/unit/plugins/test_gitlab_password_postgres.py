@@ -213,3 +213,31 @@ def test_gitaly_storage_plan():
     nfs = {"metadata": {"name": "shared"}, "provisioner": "nfs.csi.k8s.io"}
     assert not gl.gitlab_storage_suitable(nfs, "gitaly")["ok"]
     assert gl.gitlab_storage_suitable(nfs, "redis")["ok"]
+
+
+def test_nfs_override_for_gitaly():
+    nfs = {"metadata": {"name": "shared"}, "provisioner": "nfs.csi.k8s.io"}
+    for off in (False, None, "", "false", "no"):
+        assert not gl.gitlab_storage_suitable(nfs, "gitaly", off)["ok"]
+    for on in (True, "true"):
+        allowed = gl.gitlab_storage_suitable(nfs, "gitaly", on)
+        assert allowed["ok"] and allowed["unsupported_nfs"] and "does not support" in allowed["reason"]
+    assert not gl.gitlab_storage_suitable({}, "gitaly", True)["ok"]
+    block = {"metadata": {"name": "block"}, "provisioner": "rbd.csi.ceph.com"}
+    assert gl.gitlab_storage_suitable(block, "gitaly", True) == gl.gitlab_storage_suitable(block, "gitaly")
+
+
+@pytest.mark.parametrize("chart", ["9.0.0", "9.11.4", "10.0.0", "10.7.0"])
+def test_rendered_gitaly_keeps_persistent_rwo_volume_on_nfs(chart, tmp_path):
+    cr = build(chart, storage_class="nfs-csi", storage_size="40Gi")
+    assert gl.gitlab_validate_chart_values(cr["spec"]["chart"]["values"], chart)["ok"]
+    _, text = render(chart, cr, tmp_path)
+    docs = [doc for doc in yaml.safe_load_all(text) if doc]
+    gitaly = next(doc for doc in docs if doc["kind"] == "StatefulSet" and doc["metadata"]["name"] == "gitlab-gitaly")
+    [claim] = gitaly["spec"]["volumeClaimTemplates"]
+    assert claim["metadata"]["name"] == "repo-data"
+    assert claim["spec"]["storageClassName"] == "nfs-csi"
+    assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
+    assert claim["spec"]["resources"]["requests"]["storage"] == "40Gi"
+    volumes = gitaly["spec"]["template"]["spec"].get("volumes") or []
+    assert "repo-data" not in [volume["name"] for volume in volumes]

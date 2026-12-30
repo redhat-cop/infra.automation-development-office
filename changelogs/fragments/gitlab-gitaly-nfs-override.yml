@@ -1,0 +1,10 @@
+---
+minor_changes:
+  - >-
+    gitlab_install - Added ``gitlab_install_allow_unsupported_nfs`` to accept
+    an NFS StorageClass for Gitaly. The default still refuses NFS.
+known_issues:
+  - >-
+    gitlab_install - GitLab does not support Gitaly on NFS. Enabling
+    ``gitlab_install_allow_unsupported_nfs`` may cause performance, locking,
+    and data integrity problems.

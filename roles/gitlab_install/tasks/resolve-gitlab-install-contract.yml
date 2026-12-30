@@ -153,7 +153,9 @@
           | first
           | default({'metadata': {'name': gitlab_install_storage_class}})
         )
-        | infra.automation_development_office.gitlab_storage_suitable('gitaly')
+        | infra.automation_development_office.gitlab_storage_suitable(
+            'gitaly', gitlab_install_allow_unsupported_nfs | default(false)
+          )
       }}
   when: (gitlab_install_storage_class | default('') | string | trim | length) > 0
   changed_when: false
@@ -166,6 +168,11 @@
   when:
     - gitlab_install_gitaly_storage_check is defined
     - not (gitlab_install_gitaly_storage_check.ok | bool)
+
+- name: Report that unsupported NFS storage is allowed for Gitaly
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_gitaly_storage_check.reason }}"
+  when: gitlab_install_gitaly_storage_check.unsupported_nfs | default(false) | bool
 
 - name: Resolve GitLab TLS mode
   ansible.builtin.set_fact:

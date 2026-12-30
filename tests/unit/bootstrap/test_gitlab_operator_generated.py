@@ -134,6 +134,7 @@ def test_generated_full_install(work, cluster, using_aap):
     hosts = chart["values"]["global"]["hosts"]
     assert hosts["kas"]["name"] == "kas." + hosts["gitlab"]["name"].split(".", 1)[1]
     assert values["gitlab_install_storage_class"] == "block"
+    assert values["gitlab_install_allow_unsupported_nfs"] is False
     assert values["gitlab_install_postgres_storage_class"] == "shared"
     assert values["gitlab_install_redis_storage_class"] == "shared"
     assert chart["values"]["gitlab"]["gitaly"]["persistence"]["storageClass"] == "block"
@@ -155,3 +156,20 @@ def test_generated_full_install(work, cluster, using_aap):
     code, out = execution.run_playbook(work, cluster, repo, ENV, ansible=RUNTIMES.get(using_aap, harness.ANSIBLE))
     assert code != 0 and "is version 15" in out, out
     assert execution.kinds(cluster) <= {"Namespace"}
+
+
+@pytest.mark.parametrize("using_aap", [False, True])
+def test_generated_nfs_override(work, cluster, using_aap):
+    cluster.storage_classes.append(execution.storage_class("shared", "nfs.csi.k8s.io"))
+    repo = generate(work, using_aap, {
+        "root_password": "SYNTHETIC-gitlab-root",
+        "storage": "shared",
+        "allow_unsupported_nfs": True,
+        "object_storage_endpoint": "https://s3.example.test",
+        "object_storage_access_key": "access",
+        "object_storage_secret_key": "SYNTHETIC-s3",
+    })
+    assert _vars(repo)["gitlab_install_allow_unsupported_nfs"] is True
+    assert "Using NFS StorageClass shared" in run_generated(work, cluster, repo, using_aap)
+    persistence = execution.chart(cluster)["values"]["gitlab"]["gitaly"]["persistence"]
+    assert persistence["enabled"] is True and persistence["storageClass"] == "shared"
