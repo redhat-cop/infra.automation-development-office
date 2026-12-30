@@ -3,7 +3,8 @@
 # Dedicated in-cluster PostgreSQL for GitLab (Grafana-style RHEL image).
 # Password is stored in Secret gitlab-db-secret and reused on reruns.
 # If a legacy gitlab-postgresql StatefulSet already exists, leave it in place.
-# An existing Deployment, its PVC, and its Secret are also left unchanged.
+# An existing Deployment keeps its image, PVC, and Secret. Only its PostgreSQL
+# tuning is reconciled, in tune-gitlab-postgres.yml.
 
 - name: GitLab Postgres | Resolve names and storage
   ansible.builtin.set_fact:
@@ -43,6 +44,39 @@
       gitlab_install_postgres_storage_class (or gitlab_install_storage_class /
       storage_class) is required when provisioning dedicated GitLab PostgreSQL.
   when: gitlab_install_database_provision | default(true) | bool
+
+- name: GitLab Postgres | Plan tuning for the GitLab version and container memory
+  ansible.builtin.set_fact:
+    gitlab_install_pg_tuning: >-
+      {{
+        {
+          'chart_version': gitlab_install_chart_version,
+          'name': gitlab_install_pg_resource_name,
+          'image': gitlab_install_pg_image_ref,
+          'provision': gitlab_install_database_provision | default(true),
+          'existing_cr': gitlab_install_existing_gitlab.json if (gitlab_install_existing_gitlab.status | default(0) | int) == 200 else {},
+          'deployment': gitlab_install_pg_lookup.results[0].json if (gitlab_install_pg_lookup.results[0].status | default(0) | int) == 200 else {},
+          'statefulset': (gitlab_install_pg_lookup.results[1].status | default(0) | int) == 200,
+          'memory_request': gitlab_install_postgres_memory_request | default(''),
+          'memory_limit': gitlab_install_postgres_memory_limit | default(''),
+          'settings': gitlab_install_postgres_settings | default({}),
+          'replicas': gitlab_install_replicas | default(1)
+        }
+        | infra.automation_development_office.gitlab_postgres_tuning
+      }}
+  changed_when: false
+
+- name: GitLab Postgres | Check the tuning plan
+  ansible.builtin.assert:
+    that:
+      - gitlab_install_pg_tuning.ok | bool
+    fail_msg: "{{ gitlab_install_pg_tuning.reason }} ADO left PostgreSQL unchanged."
+    success_msg: "{{ gitlab_install_pg_tuning.reason }}"
+
+- name: GitLab Postgres | Report tuning limitations
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_pg_tuning.warnings }}"
+  when: (gitlab_install_pg_tuning.warnings | length) > 0
 
 - name: GitLab Postgres | Lookup existing password Secret
   kubernetes.core.k8s_info:
@@ -207,6 +241,9 @@
           ado.infra/postgres-init-revision: "4"
       spec:
         replicas: 1
+        # Never run two servers on the same data directory.
+        strategy:
+          type: Recreate
         selector:
           matchLabels:
             app: "{{ gitlab_install_pg_resource_name }}"
@@ -265,10 +302,14 @@
                         -e 's/\bchown\b/true #chown/g' \
                         "$f" 2>/dev/null || true
                     done
+                    # run-postgresql passes these arguments to postgres.
                     if [ -x /usr/bin/run-postgresql ]; then
-                      exec /usr/bin/run-postgresql
+                      exec /usr/bin/run-postgresql "$@"
                     fi
-                    exec /usr/libexec/s2i/run
+                    exec /usr/libexec/s2i/run "$@"
+                # PostgreSQL settings chosen by gitlab_postgres_tuning.
+                args: "{{ gitlab_install_pg_tuning.args }}"
+                resources: "{{ gitlab_install_pg_tuning.resources }}"
                 ports:
                   - containerPort: 5432
                     name: postgres
@@ -333,6 +374,10 @@
             port: 5432
             targetPort: 5432
 
+- name: GitLab Postgres | Apply tuning to an existing Deployment
+  ansible.builtin.import_tasks: tune-gitlab-postgres.yml
+  when: gitlab_install_pg_tuning.action == 'update'
+
 - name: GitLab Postgres | Wait until a pod is Ready
   when: >-
     (gitlab_install_database_provision | default(true) | bool)
@@ -368,4 +413,9 @@
             | infra.automation_development_office.gitlab_sanitize_pod_status
           }}
           Inspect the pod logs and pvc/{{ gitlab_install_pg_resource_name }}, correct
-          the cause outside ADO, then rerun. ADO does not delete database data.
+          the cause outside ADO, then rerun. If the pod cannot be scheduled, lower
+          gitlab_install_postgres_memory_request. ADO does not delete database data.
+
+- name: GitLab Postgres | Verify effective settings
+  ansible.builtin.import_tasks: verify-gitlab-postgres.yml
+  when: gitlab_install_pg_tuning.action in ['create', 'update', 'none']

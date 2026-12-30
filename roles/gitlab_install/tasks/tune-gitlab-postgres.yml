@@ -1,0 +1,37 @@
+---
+# yamllint disable rule:line-length
+# Update only the PostgreSQL container settings of an existing ADO-managed
+# Deployment. The PVC, database, credentials, and Secret are not touched.
+
+- name: GitLab Postgres | Check for an active migration before restarting
+  infra.automation_development_office.gitlab_readiness_info:
+    host: "{{ gitlab_install_api_host }}"
+    api_key: "{{ gitlab_install_api_token }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    namespace: "{{ name_space }}"
+  register: gitlab_install_pg_migration
+  when: (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+
+- name: GitLab Postgres | Do not interrupt an active migration
+  ansible.builtin.fail:
+    msg: >-
+      {{ gitlab_install_pg_migration.migration.summary }} Applying PostgreSQL
+      tuning restarts the database, so ADO did not change it. Wait for the migration to finish,
+      then rerun.
+  when:
+    - (gitlab_install_existing_gitlab.status | default(0) | int) == 200
+    - gitlab_install_pg_migration.migration.state == 'active'
+
+- name: GitLab Postgres | Update Deployment settings
+  ansible.builtin.uri:
+    url: "{{ gitlab_install_api_host }}/apis/apps/v1/namespaces/{{ name_space }}/deployments/{{ gitlab_install_pg_resource_name }}"
+    method: PATCH
+    headers:
+      Authorization: "Bearer {{ gitlab_install_api_token }}"
+      Accept: application/json
+      Content-Type: application/merge-patch+json
+    body_format: raw
+    body: "{{ gitlab_install_pg_tuning.patch | to_json }}"
+    validate_certs: "{{ gitlab_install_validate_certs }}"
+    status_code: [200]
+  changed_when: true

@@ -1456,6 +1456,303 @@ def gitlab_existing_migration_conflict(existing: Any, requested: Any) -> str:
     return ""
 
 
+# GitLab's required settings for PostgreSQL outside the Linux package.
+# Sources: https://docs.gitlab.com/administration/postgresql/tune/ and, before
+# GitLab 19.4, https://docs.gitlab.com/install/requirements/#postgresql-settings
+# (first GitLab version, documented minimum max_connections, lowest statement_timeout in ms).
+# Memory values are MiB. work_mem 8, maintenance_work_mem 64, shared_buffers 2048,
+# and a statement_timeout of at most 60000 ms apply to every supported version.
+POSTGRES_TUNING = (
+    ((18, 0), 0, 1),
+    ((18, 4), 400, 1),
+    ((18, 6), 400, 15000),
+)
+POSTGRES_TUNED_VERSIONS = (16, 17, 18)
+POSTGRES_SETTINGS = ("max_connections", "max_locks_per_transaction", "shared_buffers",
+                     "work_mem", "maintenance_work_mem", "statement_timeout")
+POSTGRES_MEMORY_SETTINGS = ("shared_buffers", "work_mem", "maintenance_work_mem")
+POSTGRES_DEFAULT_REQUEST = 4096
+POSTGRES_MIN_MEMORY = 1024
+# Loading db/structure.sql in one transaction held about 28000 locks on GitLab 18.11
+# and 24000 on 19.7. PostgreSQL sizes the lock table as
+# max_locks_per_transaction * max_connections.
+POSTGRES_LOCK_SLOTS = 100000
+POSTGRES_RUN = "exec /usr/bin/run-postgresql"
+POSTGRES_RUN_FALLBACK = "exec /usr/libexec/s2i/run"
+POSTGRES_ARG0 = "run-postgresql"
+
+
+def _number(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _quantity_mib(value: Any) -> int:
+    """Convert a Kubernetes memory quantity such as 4Gi to MiB, or return 0."""
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|k|M|G|T|)", _text(value))
+    if not match:
+        return 0
+    scale = {"Ki": 1024, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40, "k": 1e3, "M": 1e6,
+             "G": 1e9, "T": 1e12, "": 1}[match.group(2)]
+    return int(float(match.group(1)) * scale // 2 ** 20)
+
+
+def _setting_value(name: str, value: Any):
+    """Normalize a PostgreSQL setting to a count, KiB, or milliseconds. None when unreadable."""
+    match = re.fullmatch(r"([0-9]+)\s*([A-Za-z]*)", _text(value) if value != 0 else "0")
+    if not match:
+        return None
+    number, unit = int(match.group(1)), match.group(2)
+    if name in POSTGRES_MEMORY_SETTINGS:
+        scale = {"kB": 1, "MB": 1024, "GB": 1024 ** 2, "TB": 1024 ** 3}.get(unit)
+    elif name == "statement_timeout":
+        scale = {"": 1, "ms": 1, "s": 1000, "min": 60000, "h": 3600000}.get(unit)
+    else:
+        scale = 1 if not unit else None
+    return number * scale if scale else None
+
+
+def _memory_setting(mib: int) -> str:
+    return f"{mib // 1024}GB" if mib % 1024 == 0 else f"{mib}MB"
+
+
+def _gitlab_version(chart: Any):
+    parts = _text(chart).split(".")
+    major = gitlab_chart_major(chart)
+    return (major + 9, _number(parts[1]) if len(parts) > 1 else 0) if major in POSTGRES_SUPPORT else None
+
+
+def _pod_spec(workload: Any) -> dict:
+    return _as_dict(_as_dict(_as_dict(_as_dict(workload).get("spec")).get("template")).get("spec"))
+
+
+def _postgres_args(args: Any):
+    """Split container args into ADO-managed settings and any other args."""
+    items = [_text(a) for a in args or []]
+    if items[:1] != [POSTGRES_ARG0]:
+        return {}, items
+    managed, other, index = {}, [], 1
+    while index < len(items):
+        name, value = ((items[index + 1] if index + 1 < len(items) else "").partition("="))[::2]
+        if items[index] == "-c" and name in POSTGRES_SETTINGS:
+            managed[name] = value
+            index += 2
+        else:
+            other.append(items[index])
+            index += 1
+    return managed, other
+
+
+def gitlab_postgres_tuning(params: Any) -> dict[str, Any]:
+    """Plan PostgreSQL tuning for the ADO-managed Deployment.
+
+    action "create": include the settings in the new Deployment.
+    action "update": patch the existing Deployment, which restarts PostgreSQL once.
+    action "none": the Deployment already has these settings.
+    action "skip": ADO does not manage this database's configuration.
+    """
+    data = _as_dict(params)
+    name = _text(data.get("name")) or "gitlab-postgresql"
+    deployment = _plain(_as_dict(data.get("deployment")))
+    existing = _as_dict(data.get("existing_cr"))
+
+    def out(action, reason, **extra):
+        return {"ok": bool(action), "action": action, "reason": reason, "settings": {}, "args": [],
+                "resources": {}, "patch": {}, "warnings": [], **extra}
+
+    def skip(why):
+        return out("skip", f"ADO did not tune PostgreSQL {name}: {why} Configure it outside ADO "
+                           "using https://docs.gitlab.com/administration/postgresql/tune/.")
+
+    if not _flag(data.get("provision"), True):
+        return skip("the database is externally managed.")
+    if _flag(data.get("statefulset")):
+        return skip("it runs as a StatefulSet from an earlier release.")
+    host = gitlab_existing_cr_facts(existing)["postgres_host"]
+    if host and host != name:
+        return skip(f"the installed GitLab uses {host}.")
+
+    containers = [_as_dict(c) for c in _pod_spec(deployment).get("containers") or []]
+    container = next((c for c in containers if c.get("name") == "postgres"), {})
+    image = _text(container.get("image")) if deployment else _text(data.get("image"))
+    command = [_text(c) for c in container.get("command") or []]
+    if deployment:
+        meta = _as_dict(deployment.get("metadata"))
+        if ("ado.infra/postgres-init-revision" not in _as_dict(meta.get("annotations"))
+                or _as_dict(meta.get("labels")).get("app.kubernetes.io/name") != "gitlab-postgresql"):
+            return skip("the Deployment was not created by ADO.")
+        if len(command) != 3 or POSTGRES_RUN not in command[2]:
+            return skip("its startup command was changed outside ADO.")
+        if container.get("args") and _text(container["args"][0]) != POSTGRES_ARG0:
+            return skip("its startup arguments were changed outside ADO.")
+
+    version = _gitlab_version(data.get("chart_version"))
+    server = gitlab_postgres_image_version(image)
+    if not version:
+        return skip(f"ADO has no tuning profile for chart {_text(data.get('chart_version'))}.")
+    # Only the Red Hat image family (rhel9/postgresql-18, sclorg/postgresql-18-c9s)
+    # provides /usr/bin/run-postgresql, which passes arguments on to postgres.
+    repository = image.lower().split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0]
+    if server not in POSTGRES_TUNED_VERSIONS or not re.match(r"postgresql-1[0-9](?:-|$)", repository):
+        return skip(f"image {image} is not a recognized Red Hat postgresql-<version> image.")
+
+    # Container memory: requested values, then the existing values, then the ADO default.
+    resources = _plain(_as_dict(container.get("resources")))
+    current = {kind: _text(_as_dict(resources.get(kind)).get("memory")) for kind in ("requests", "limits")}
+    wanted = {}
+    for kind, variable in (("requests", "memory_request"), ("limits", "memory_limit")):
+        given = _text(data.get(variable))
+        if given and not _quantity_mib(given):
+            return out("", f"gitlab_install_postgres_{variable} value '{given}' is not a memory "
+                           "quantity such as 4Gi or 4096Mi.")
+        wanted[kind] = given or current[kind]
+    request, limit = _quantity_mib(wanted["requests"]), _quantity_mib(wanted["limits"])
+    if not request:
+        request = min(POSTGRES_DEFAULT_REQUEST, limit) if limit else POSTGRES_DEFAULT_REQUEST
+        wanted["requests"] = f"{request // 1024}Gi" if request % 1024 == 0 else f"{request}Mi"
+    if limit and request > limit:
+        return out("", f"PostgreSQL memory request {wanted['requests']} exceeds its limit {wanted['limits']}. "
+                       "Adjust gitlab_install_postgres_memory_request and gitlab_install_postgres_memory_limit.")
+    budget = limit or request
+    if budget < POSTGRES_MIN_MEMORY:
+        return out("", f"PostgreSQL has {budget}Mi of memory, and ADO needs at least 1Gi to tune it for GitLab. "
+                       "Raise gitlab_install_postgres_memory_request or gitlab_install_postgres_memory_limit. "
+                       "4Gi or more meets the GitLab minimums.")
+
+    documented_connections, lowest_timeout = [row for row in POSTGRES_TUNING if row[0] <= version][-1][1:]
+    # 25% of memory, raised to the 2GB GitLab minimum. Never more than half the
+    # available memory or more than the memory reserved for the container.
+    shared = min(max(2048, budget // 4), budget // 2, request)
+    # GitLab's connection formula with chart defaults: 2 Puma workers x 14 and one
+    # Sidekiq process x 31, doubled for the main and ci connection pools.
+    demand = 2 * (max(1, _number(data.get("replicas"), 1)) * 2 * 14 + 31)
+    target = max(documented_connections or 400, demand)
+    # Allow about 5MiB of the remaining memory per connection.
+    connections = max(min(target, (budget - shared) // 5), min(target, max(100, demand)))
+
+    env = {_text(_as_dict(e).get("name")): _as_dict(e) for e in container.get("env") or []}
+    # Keep larger values an administrator set through the image's environment variables.
+    connections = max(connections, _number(_as_dict(env.get("POSTGRESQL_MAX_CONNECTIONS")).get("value")))
+    manual_shared = (_setting_value("shared_buffers", _as_dict(env.get("POSTGRESQL_SHARED_BUFFERS")).get("value")) or 0) // 1024
+    if manual_shared < budget:
+        shared = max(shared, manual_shared)
+
+    settings = {
+        "max_connections": str(connections),
+        "max_locks_per_transaction": "",
+        "shared_buffers": _memory_setting(shared),
+        "work_mem": "8MB",
+        "maintenance_work_mem": "64MB",
+        "statement_timeout": "60000",
+    }
+    overrides = data.get("settings") or {}
+    if not isinstance(overrides, dict):
+        return out("", "gitlab_install_postgres_settings must be a mapping of PostgreSQL settings.")
+    for key, value in overrides.items():
+        key, value = _text(key), _text(value) if value != 0 else "0"
+        if key not in settings:
+            return out("", f"gitlab_install_postgres_settings does not support '{key}'. "
+                           f"Supported settings: {', '.join(POSTGRES_SETTINGS)}.")
+        if _setting_value(key, value) is None or (key != "statement_timeout" and not _setting_value(key, value)):
+            example = "512MB" if key in POSTGRES_MEMORY_SETTINGS else "60000" if key == "statement_timeout" else "400"
+            return out("", f"gitlab_install_postgres_settings value '{value}' for {key} is not valid. "
+                           f"Use a value such as {example}.")
+        settings[key] = value
+    connections = int(settings["max_connections"])
+    if not settings["max_locks_per_transaction"]:
+        settings["max_locks_per_transaction"] = str(max(256, -(-POSTGRES_LOCK_SLOTS // connections)))
+
+    effective = {key: _setting_value(key, value) for key, value in settings.items()}
+    if effective["shared_buffers"] >= budget * 1024:
+        return out("", f"shared_buffers {settings['shared_buffers']} does not fit in {budget}Mi of PostgreSQL "
+                       "container memory. Lower it or raise the memory settings.")
+    warnings = []
+    for key, minimum, label in (("shared_buffers", 2048 * 1024, "2GB"), ("max_connections", documented_connections, "400"),
+                                ("work_mem", 8 * 1024, "8MB"), ("maintenance_work_mem", 64 * 1024, "64MB")):
+        if effective[key] < minimum:
+            warnings.append(f"{key} is {settings[key]}, below the GitLab minimum of {label}.")
+    if not lowest_timeout <= effective["statement_timeout"] <= 60000:
+        warnings.append(f"statement_timeout is {settings['statement_timeout']}, outside the GitLab range of "
+                        f"{'15000 to ' if lowest_timeout > 1 else 'at most '}60000 ms.")
+    if effective["max_locks_per_transaction"] * connections < 40000:
+        warnings.append("max_locks_per_transaction x max_connections is below 40000, and loading the GitLab "
+                        "schema can fail with 'out of shared memory'.")
+    if warnings and not overrides:
+        warnings.append("Raise gitlab_install_postgres_memory_request or gitlab_install_postgres_memory_limit "
+                        "to 4Gi or more to meet the GitLab minimums.")
+
+    for kind in ("requests", "limits"):
+        if wanted[kind] and _quantity_mib(wanted[kind]) != _quantity_mib(current[kind]):
+            resources[kind] = {**_as_dict(resources.get(kind)), "memory": wanted[kind]}
+
+    managed, other = _postgres_args(container.get("args"))
+    args = [POSTGRES_ARG0]
+    for key in POSTGRES_SETTINGS:
+        args += ["-c", f"{key}={settings[key]}"]
+    args += other
+
+    def source(variable):
+        ref = _as_dict(_as_dict(_as_dict(env.get(variable)).get("valueFrom")).get("secretKeyRef"))
+        return {"name": _text(ref.get("name")) or "gitlab-db-secret", "key": _text(ref.get("key")) or variable}
+
+    summary = ", ".join(f"{key}={settings[key]}" for key in POSTGRES_SETTINGS)
+    profile = f"GitLab {version[0]}.{version[1]} on PostgreSQL {server} with {budget}Mi of container memory"
+    # One SHOW per setting. The prefix keeps Ansible from parsing the output as key=value data.
+    show = " ".join(f"-c '\\echo SHOW {key}' -c 'SHOW {key}'" for key in POSTGRES_SETTINGS)
+    plan = {"settings": settings, "args": args, "resources": resources, "warnings": warnings,
+            "check_command": f"psql -X -w -At -v ON_ERROR_STOP=1 {show} > /tmp/shown 2> /tmp/error "
+                             "|| { cat /tmp/error > /dev/termination-log; exit 1; }; "
+                             "paste -d= - - < /tmp/shown > /dev/termination-log",
+            "user": source("POSTGRESQL_USER"), "database": source("POSTGRESQL_DATABASE"),
+            "password_ref": source("POSTGRESQL_PASSWORD")}
+    if not deployment:
+        return out("create", f"Tuning new PostgreSQL {name} for {profile}: {summary}.", **plan)
+
+    script = re.sub(rf"({POSTGRES_RUN}|{POSTGRES_RUN_FALLBACK})[ \t]*$", r'\1 "$@"', command[2], flags=re.M)
+    same = all(_setting_value(key, managed.get(key)) == effective[key] for key in POSTGRES_SETTINGS)
+    if same and script == command[2] and resources == _as_dict(container.get("resources")):
+        return out("none", f"PostgreSQL {name} already has the tuning for {profile}. No restart is needed.", **plan)
+
+    container.update({"command": [*command[:2], script + "\n"], "args": args, "resources": resources})
+    patch = {
+        # Recreate stops the old server before the new one opens the same data directory.
+        "spec": {"strategy": {"type": "Recreate", "rollingUpdate": None},
+                 "template": {"spec": {"containers": containers}}},
+    }
+    return out("update", f"Updating PostgreSQL {name} for {profile}: {summary}. PostgreSQL restarts once. "
+                         "Its volume, database, credentials, and Secret are kept.", patch=patch, **plan)
+
+
+def gitlab_rollout_complete(deployment: Any) -> bool:
+    """True when every replica of a Deployment or StatefulSet is updated and available."""
+    item = _as_dict(deployment)
+    spec, status = _as_dict(item.get("spec")), _as_dict(item.get("status"))
+    wanted = _number(spec.get("replicas"), 1)
+    ready = _number(status.get("availableReplicas", status.get("readyReplicas")))
+    return (bool(item)
+            and _number(status.get("observedGeneration")) >= _number(_as_dict(item.get("metadata")).get("generation"))
+            and _number(status.get("updatedReplicas")) == wanted
+            and _number(status.get("replicas")) == wanted
+            and ready == wanted)
+
+
+def gitlab_postgres_settings_check(output: Any, expected: Any) -> dict[str, Any]:
+    """Compare SHOW output ("SHOW name=value" lines) with the planned settings."""
+    shown = {}
+    for line in _text(output).splitlines():
+        key, sep, value = line.strip().removeprefix("SHOW ").partition("=")
+        if sep:
+            shown[key] = value.strip()
+    wrong = [f"{key} is {shown.get(key) or 'unreadable'} but {value} was configured"
+             for key, value in _as_dict(expected).items()
+             if _setting_value(key, shown.get(key)) != _setting_value(key, value)]
+    if wrong:
+        return {"ok": False, "reason": "; ".join(wrong) + "."}
+    return {"ok": True, "reason": ", ".join(f"{key}={shown[key]}" for key in _as_dict(expected))}
+
+
 class FilterModule:
     def filters(self):
         return {
@@ -1474,6 +1771,9 @@ class FilterModule:
             "gitlab_chart9_dependencies": gitlab_chart9_dependencies,
             "gitlab_postgres_plan": gitlab_postgres_plan,
             "gitlab_postgres_version_check": gitlab_postgres_version_check,
+            "gitlab_postgres_tuning": gitlab_postgres_tuning,
+            "gitlab_postgres_settings_check": gitlab_postgres_settings_check,
+            "gitlab_rollout_complete": gitlab_rollout_complete,
             "gitlab_sanitize_pod_status": gitlab_sanitize_pod_status,
             "gitlab_node_problems": gitlab_node_problems,
             "gitlab_existing_cr_facts": gitlab_existing_cr_facts,

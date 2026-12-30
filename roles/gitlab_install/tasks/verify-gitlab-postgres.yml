@@ -1,0 +1,136 @@
+---
+# yamllint disable rule:line-length
+# Wait for the tuned Deployment, then read the effective settings with SHOW
+# queries over the same Service and credentials GitLab uses. Read-only.
+
+- name: GitLab Postgres | Wait for the Deployment rollout
+  block:
+    - name: GitLab Postgres | Poll Deployment rollout
+      ansible.builtin.uri:
+        url: "{{ gitlab_install_api_host }}/apis/apps/v1/namespaces/{{ name_space }}/deployments/{{ gitlab_install_pg_resource_name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ gitlab_install_api_token }}"
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        status_code: [200]
+        return_content: true
+      register: gitlab_install_pg_rollout
+      until: gitlab_install_pg_rollout.json | default({}) | infra.automation_development_office.gitlab_rollout_complete
+      retries: "{{ gitlab_install_postgres_ready_retries | default(36) | int }}"
+      delay: "{{ gitlab_install_postgres_ready_delay | default(10) | int }}"
+  rescue:
+    - name: GitLab Postgres | Fail when the rollout did not finish
+      ansible.builtin.fail:
+        msg: >-
+          PostgreSQL Deployment {{ gitlab_install_pg_resource_name }} in {{ name_space }} did not
+          finish starting with its tuned settings.
+          Inspect with 'oc describe deployment {{ gitlab_install_pg_resource_name }} -n {{ name_space }}'
+          and 'oc get events -n {{ name_space }}'. If the pod cannot be scheduled or runs out of
+          memory, adjust gitlab_install_postgres_memory_request and
+          gitlab_install_postgres_memory_limit, then rerun. ADO does not delete database data.
+
+- name: GitLab Postgres | Verify settings with SHOW queries
+  block:
+    - name: GitLab Postgres | Remove an earlier check Pod
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        state: absent
+        api_version: v1
+        kind: Pod
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+        wait: true
+        wait_timeout: 60
+      changed_when: false
+
+    - name: GitLab Postgres | Run SHOW queries
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: gitlab-postgres-check
+            namespace: "{{ name_space }}"
+          spec:
+            restartPolicy: Never
+            activeDeadlineSeconds: 120
+            automountServiceAccountToken: false
+            containers:
+              - name: check
+                image: "{{ gitlab_install_pg_image_ref }}"
+                command:
+                  - /bin/sh
+                  - -c
+                  - "{{ gitlab_install_pg_tuning.check_command }}"
+                env:
+                  - {name: PGHOST, value: "{{ gitlab_install_pg_resource_name }}"}
+                  - {name: PGPORT, value: "5432"}
+                  - {name: PGCONNECT_TIMEOUT, value: "20"}
+                  - {name: PGUSER, valueFrom: {secretKeyRef: "{{ gitlab_install_pg_tuning.user }}"}}
+                  - {name: PGDATABASE, valueFrom: {secretKeyRef: "{{ gitlab_install_pg_tuning.database }}"}}
+                  - {name: PGPASSWORD, valueFrom: {secretKeyRef: "{{ gitlab_install_pg_tuning.password_ref }}"}}
+      changed_when: false
+
+    - name: GitLab Postgres | Wait for the SHOW queries
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+      register: gitlab_install_pg_show_pod
+      until: >-
+        (gitlab_install_pg_show_pod.resources | default([]) | first | default({})).status.phase
+        | default('') in ['Succeeded', 'Failed']
+      retries: 30
+      delay: 5
+      failed_when: false
+
+    - name: GitLab Postgres | Record the SHOW output
+      ansible.builtin.set_fact:
+        gitlab_install_pg_show_phase: "{{ gitlab_install_pg_show_status.phase | default('') }}"
+        gitlab_install_pg_show_output: >-
+          {{ (gitlab_install_pg_show_status.containerStatuses | default([]) | first | default({})).state.terminated.message | default('') | trim }}
+      vars:
+        gitlab_install_pg_show_status: >-
+          {{ (gitlab_install_pg_show_pod.resources | default([]) | first | default({})).status | default({}) }}
+      changed_when: false
+
+    - name: GitLab Postgres | Fail when settings cannot be read
+      ansible.builtin.fail:
+        msg: >-
+          Could not read the settings of PostgreSQL {{ gitlab_install_pg_resource_name }} in {{ name_space }}.
+          {{ gitlab_install_pg_show_output | default('The check Pod gitlab-postgres-check did not finish.', true) }}
+          Confirm that the PostgreSQL pod and Service are healthy and that Secret
+          {{ gitlab_install_pg_tuning.password_ref.name }} matches the database, then rerun.
+      when: gitlab_install_pg_show_phase != 'Succeeded'
+
+    - name: GitLab Postgres | Compare effective and configured settings
+      ansible.builtin.set_fact:
+        gitlab_install_pg_verified: >-
+          {{ gitlab_install_pg_show_output | infra.automation_development_office.gitlab_postgres_settings_check(gitlab_install_pg_tuning.settings) }}
+      changed_when: false
+
+    - name: GitLab Postgres | Require the configured settings
+      ansible.builtin.assert:
+        that:
+          - gitlab_install_pg_verified.ok | bool
+        fail_msg: >-
+          PostgreSQL {{ gitlab_install_pg_resource_name }} is running with unexpected settings:
+          {{ gitlab_install_pg_verified.reason }}
+          Check for per-database or per-role overrides (ALTER DATABASE or ALTER ROLE ... SET)
+          and confirm that image {{ gitlab_install_pg_image_ref }} passes arguments from
+          /usr/bin/run-postgresql to postgres. Correct the cause, then rerun.
+        success_msg: "Verified PostgreSQL settings: {{ gitlab_install_pg_verified.reason }}"
+  always:
+    - name: GitLab Postgres | Remove the check Pod
+      kubernetes.core.k8s:
+        validate_certs: "{{ gitlab_install_validate_certs }}"
+        state: absent
+        api_version: v1
+        kind: Pod
+        name: gitlab-postgres-check
+        namespace: "{{ name_space }}"
+        wait: true
+        wait_timeout: 60
+      changed_when: false

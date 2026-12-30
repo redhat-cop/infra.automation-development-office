@@ -10,6 +10,7 @@ import base64
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -63,6 +64,27 @@ def obj(kind, name, **rest):
     return {"kind": kind, "metadata": {"name": name, "namespace": NS, "resourceVersion": "7"}, **rest}
 
 
+WORKLOADS = [("Deployment", "gitlab-webservice-default", "webservice"), ("Deployment", "gitlab-sidekiq-all-in-1-v2", "sidekiq"),
+             ("StatefulSet", "gitlab-gitaly", "gitaly"), ("Job", "gitlab-migrations-abc1234", "migrations")]
+ROLLED_OUT = {"replicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
+
+
+def workload(kind, name, app, **status):
+    item = obj(kind, name, spec={"replicas": 1}, status=status or ({"succeeded": 1} if kind == "Job" else dict(ROLLED_OUT)))
+    item["metadata"]["labels"] = {"app": app, "release": "gitlab"}
+    return item
+
+
+def postgres_settings(deployment):
+    """Settings a server started from this Deployment reports."""
+    shown = {"max_connections": "100", "max_locks_per_transaction": "64", "shared_buffers": "32MB",
+             "work_mem": "4MB", "maintenance_work_mem": "64MB", "statement_timeout": "0"}
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    if 'run-postgresql "$@"' in container["command"][2]:
+        shown.update(arg.split("=", 1) for arg in container.get("args", []) if "=" in arg)
+    return shown
+
+
 def storage_class(name, provisioner, default=False):
     return {"metadata": {"name": name, "annotations": {
         "storageclass.kubernetes.io/is-default-class": str(default).lower()}}, "provisioner": provisioner}
@@ -77,6 +99,12 @@ class Cluster:
         self.pg_version = "170006"
         self.pg_pod_rejected = False
         self.s3_up = True
+        self.pg_shown = {}
+        self.restarts = 0
+        self.logs = {}
+        self.on_apply = None
+        self.on_poll = None
+        self.checks = []
         self.forbidden = ""
         self.storage_classes = [storage_class("block", "rbd.csi.ceph.com", default=True)]
         # An unrelated pending InstallPlan that must never be approved.
@@ -132,6 +160,8 @@ class Cluster:
     def leave_unfinished(self):
         """Turn the installed GitLab into one stuck before its application started."""
         cr = self.get("GitLab", "gitlab")
+        for kind, name, _ in WORKLOADS:
+            self.objects.pop((kind, name), None)
         cr["status"] = {"phase": "Preparing", "conditions": [{"type": "Available", "status": "False"}]}
         cr["metadata"]["creationTimestamp"] = "2026-01-01T10:05:00Z"
         self.get("PersistentVolumeClaim", "gitlab-postgresql")["metadata"]["creationTimestamp"] = "2026-01-01T10:00:00Z"
@@ -163,13 +193,24 @@ class Cluster:
             return {"changed": True}
         if "stringData" in item:
             item["data"] = {k: base64.b64encode(str(v).encode()).decode() for k, v in item.pop("stringData").items()}
-        item["status"] = {"phase": "Running" if kind == "GitLab" else "Active", "succeeded": 1,
-                          "replicas": 1, "availableReplicas": 1}
+        item["status"] = {"phase": "Running" if kind == "GitLab" else "Active", "succeeded": 1, **ROLLED_OUT}
+        if kind == "GitLab":
+            for spec in WORKLOADS:
+                self.put(workload(*spec))
+            if self.on_apply:
+                self.on_apply(item)
         if kind == "Job" and not self.s3_up:
             item["status"] = {"failed": 1}
         if kind == "Pod":
             item["status"] = {"phase": "Succeeded" if self.pg_version.isdigit() else "Failed",
                               "containerStatuses": [{"state": {"terminated": {"message": self.pg_version + "\n"}}}]}
+            command = item["spec"]["containers"][0]["command"][2]
+            names = re.findall(r"SHOW (\w+)", command)
+            if "max_connections" in names:
+                self.checks.append(command)
+                shown = {**postgres_settings(self.get("Deployment", "gitlab-postgresql")), **self.pg_shown}
+                message = "".join(f"SHOW {n}={shown[n]}\n" for n in names)
+                item["status"] = {"phase": "Succeeded", "containerStatuses": [{"state": {"terminated": {"message": message}}}]}
         return {"changed": True, "result": self.put(item)}
 
     def http(self, method, path, body):
@@ -203,6 +244,17 @@ class Cluster:
             assert body["metadata"]["resourceVersion"] == "7"
             self.approve()
             return 200, self.get("InstallPlan", parts[-1])
+        if method == "PATCH" and parts[-2] == "deployments":
+            found = self.get("Deployment", parts[-1])
+            self.writes.append(("Deployment", parts[-1]))
+            self.restarts += 1
+            found["spec"]["strategy"] = {"type": body["spec"]["strategy"]["type"]}
+            found["spec"]["template"]["spec"]["containers"] = body["spec"]["template"]["spec"]["containers"]
+            return 200, found
+        if parts[-1] == "jobs" and self.on_poll:
+            self.on_poll()
+        if parts[-1] == "log":
+            return 200, self.logs.get((parts[-2], "previous=true" in query), "")
         if parts[-1] == self.forbidden:
             return 403, {"kind": "Status", "code": 403}
         if parts[-1] in PLURALS:
@@ -222,9 +274,10 @@ def cluster():
         def _handle(self):
             raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             status, payload = state.http(self.command, self.path, json.loads(raw) if raw else {})
-            data = json.dumps(payload).encode()
+            text = isinstance(payload, str)
+            data = (payload if text else json.dumps(payload)).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/plain" if text else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

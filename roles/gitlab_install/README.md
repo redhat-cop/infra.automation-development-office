@@ -6,6 +6,8 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 - Resolves a chart version supported by the installed operator
 - Connects new installs to existing S3-compatible object storage
 - Provisions managed PostgreSQL and Redis with PVCs
+- Tunes managed PostgreSQL for GitLab and verifies the effective settings
+- Waits for database migrations and application workloads, and reports migration errors
 - Creates independently generated dependency Secrets and never reuses the GitLab root password
 - Writes a CRD-valid GitLab CR with Helm chart values
 - Defaults TLS to the OpenShift ingress certificate and can use cert-manager, an existing TLS Secret, or a manual certificate
@@ -69,6 +71,9 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_postgres_image` | PostgreSQL container image. Empty (default) selects a pinned image for the chart: PostgreSQL 16 for 9.x, PostgreSQL 18 for 10.x. |
 | `gitlab_install_postgres_storage_class` | StorageClass for dedicated PostgreSQL. Empty uses `gitlab_install_storage_class`. |
 | `gitlab_install_postgres_storage_size` | PVC size for dedicated PostgreSQL. Default: `10Gi`. |
+| `gitlab_install_postgres_memory_request` | Memory request for managed PostgreSQL, such as `8Gi`. Empty keeps the existing request, or uses `4Gi`. |
+| `gitlab_install_postgres_memory_limit` | Memory limit for managed PostgreSQL. Empty keeps the existing limit, or sets none. |
+| `gitlab_install_postgres_settings` | Overrides for tuned PostgreSQL settings, such as `{max_locks_per_transaction: 512}`. Default: `{}`. |
 | `gitlab_install_redis_provision` | Provision ADO-managed Redis. Default: `true`. |
 | `gitlab_install_redis_host` | External Redis host when managed Redis is disabled. |
 | `gitlab_install_redis_image` | Redis container image. Default: `registry.redhat.io/rhel9/redis-7:latest`. |
@@ -80,6 +85,8 @@ Install and configure GitLab on OpenShift using the GitLab Operator and Custom R
 | `gitlab_install_tls_secret_name` | Existing TLS Secret name. Required only for `existing_secret`. |
 | `gitlab_install_tls_crt` | Manual certificate PEM. Required only for `manual`. |
 | `gitlab_install_tls_key` | Manual private key PEM. Required only for `manual`. |
+| `gitlab_install_ready_retries` / `gitlab_install_ready_delay` | Number of checks and seconds between them while waiting for GitLab. Defaults: `360` and `15` (90 minutes). Operator installation uses at most 60 checks. |
+| `gitlab_install_migration_max_failures` | Stop waiting after this many failed migration attempts. `0` waits until the Job ends. Default: `3`. |
 | `gitlab_install_disconnected` | When `true`, public dependency images must be overridden with mirrored pins. Default: `false`. |
 
 ### Auth via environment (optional)
@@ -126,6 +133,19 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
   -e gitlab_install_operator_only=true
 ```
 
+### Adjust PostgreSQL tuning
+
+Keep these values in `group_vars/all/<env>/vars_gitlab.yml` or pass them on every run.
+A run without `gitlab_install_postgres_settings` returns to the calculated settings.
+
+```yaml
+gitlab_install_postgres_memory_request: 8Gi
+gitlab_install_postgres_memory_limit: 8Gi
+gitlab_install_postgres_settings:
+  max_locks_per_transaction: 512
+  work_mem: 16MB
+```
+
 ### Uninstall
 
 ```yaml
@@ -157,7 +177,7 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
 - A custom image whose name shows an incompatible version is refused. If the name shows no version, the role continues and you must confirm compatibility. The earlier default `postgresql-15:latest` is treated as unset. Every new managed database gets an image supported by the resolved chart.
 - For a new external database, a temporary Pod reads the server version before dependencies are created. The server must already have database `gitlabhq_production` and user `gitlab`.
 - Every rerun checks the version of an existing PostgreSQL before reconciliation. The role reads it from the managed image name. For an external database, or a managed image that names no version, a temporary Pod queries the server with the Secret the installed GitLab uses. An unsupported version or an unreachable server stops the run. Upgrade or replace the database outside ADO, then rerun.
-- Existing PostgreSQL Deployments, PVCs, and credentials are left unchanged. The role never upgrades, migrates, or resets a database.
+- Existing PostgreSQL Deployments keep their image, PVCs, and credentials. The role changes only the tuning described below and never upgrades, migrates, or resets a database.
 - The chart 9.x values were rendered with Helm against charts 9.0.0 and 9.11.4. They have not been verified on a live cluster. Charts older than 9 are refused for new installs.
 - A chart 9.x GitLab installed by an earlier release keeps its bundled dependencies.
 - Gitaly needs block storage or another filesystem with reliable POSIX file locking. By default the role refuses a StorageClass whose provisioner contains `nfs`. PostgreSQL and Redis may use a different class, including NFS. The role does not provision storage. An existing Gitaly PVC (`repo-data-gitlab-gitaly-0`) keeps its class.
@@ -176,6 +196,55 @@ ansible-playbook playbooks/gitlab/ado-deploy-and-configure-bootstrap.yml \
 - Disconnected installs must supply mirrored operator, chart, and workload images. Configurable image variables do not by themselves make the install disconnected-ready.
 - Existing chart versions, PVCs, Secrets, and endpoints are preserved. Requested changes that need a data migration fail with a clear message.
 - Using AAP and Without AAP run this same role from `ado-deploy-and-configure-bootstrap.yml`.
+
+### Managed PostgreSQL tuning
+
+The role applies GitLab's [required PostgreSQL settings](https://docs.gitlab.com/administration/postgresql/tune/). Before GitLab 19.4 these were listed under [installation requirements](https://docs.gitlab.com/install/requirements/#postgresql-settings).
+
+| Setting | ADO value | GitLab requirement |
+|---------|-----------|--------------------|
+| `max_connections` | `400`, or more for larger replica counts | At least 400 from GitLab 18.4 |
+| `max_locks_per_transaction` | `256`, raised so that this value times `max_connections` is at least 100000 | Not documented. Sized by ADO for schema initialization |
+| `shared_buffers` | 25% of container memory, at least `2GB` | At least 2GB |
+| `work_mem` | `8MB` | At least 8MB |
+| `maintenance_work_mem` | `64MB` | At least 64MB |
+| `statement_timeout` | `60000` ms | At most 60000 ms, and 15000 to 60000 ms from GitLab 18.6 |
+
+- GitLab loads its schema in one transaction, which holds about 24000 to 28000 locks. The PostgreSQL default of 64 locks for each of 100 connections can fail with `out of shared memory`.
+- The Red Hat PostgreSQL images have environment variables for only some of these settings. Their `/usr/bin/run-postgresql` script passes its arguments to `postgres`, so the role sets every value as a `-c name=value` container argument.
+- Sizing uses the memory limit, or the request when there is no limit. `shared_buffers` never exceeds half of that memory or the request. Each connection is budgeted about 5MiB of the remaining memory. Below 4Gi the role reduces these values and reports which GitLab minimums are not met. Below 1Gi it stops before changing PostgreSQL.
+- On a rerun, an ADO-managed Deployment with different settings is updated and restarts once. The Deployment uses the `Recreate` strategy so that only one server opens the data directory. Matching settings cause no update and no restart. The role refuses to restart PostgreSQL while a migration is running without failures.
+- After PostgreSQL starts, temporary Pod `gitlab-postgres-check` runs `SHOW` for each setting through the same Service and credentials GitLab uses. A mismatch fails the run.
+- External databases, earlier StatefulSets, Deployments ADO did not create, Deployments with a changed startup command, and images not named `postgresql-16`, `postgresql-17`, or `postgresql-18` are not tuned. Configure those yourself.
+
+To inspect the settings yourself:
+
+```bash
+oc exec deployment/gitlab-postgresql -n gitlab-system -c postgres -- \
+  psql -c 'SHOW max_connections' -c 'SHOW max_locks_per_transaction' -c 'SHOW shared_buffers'
+```
+
+### Migrations and readiness
+
+- The role waits up to 90 minutes. It reports success only when the GitLab resource is `Running`, the migration Job succeeded, and the webservice, sidekiq, and gitaly workloads are ready. `gitlab-shell`, `toolbox`, and `registry` must also be ready when present.
+- An active migration is left running. If the wait ends first, the message says so. Rerun to keep waiting.
+- The migration Job retries failed attempts inside the same pod. After `gitlab_install_migration_max_failures` failed attempts, or when the Job fails, the role stops and reports the error lines from the migration log, a likely fix, and commands to inspect the Job.
+- The role never deletes migration Jobs. The GitLab Operator does not retry a failed Job. Correct the cause, delete only that Job, and rerun:
+
+```bash
+oc get jobs -n gitlab-system -l app=migrations
+oc logs -n gitlab-system -l app=migrations -c migrations --previous --tail=100
+oc delete job <migration-job> -n gitlab-system
+```
+
+- Kubernetes removes the pod when a Job fails. The role keeps the error it read while waiting. If the pod was already gone when the run started, look for database errors in the PostgreSQL log:
+
+```bash
+oc exec deployment/gitlab-postgresql -n gitlab-system -c postgres -- \
+  sh -c "grep -h -A1 ERROR /var/lib/pgsql/data/userdata/log/* | tail -20"
+```
+
+Tuning and readiness were validated with unit tests, a simulated Kubernetes API, and local PostgreSQL 16 and 18 servers from the upstream `sclorg` images. They have not been verified on a live cluster.
 
 ---
 
@@ -239,6 +308,8 @@ gitlab_install/
 │   ├── resolve-gitlab-install-contract.yml
 │   ├── resolve-gitlab-object-storage.yml
 │   ├── resolve-gitlab-olm-operator.yml
+│   ├── tune-gitlab-postgres.yml
+│   ├── verify-gitlab-postgres.yml
 │   └── wait-gitlab-ready.yml
 └── vars/
     └── main.yml

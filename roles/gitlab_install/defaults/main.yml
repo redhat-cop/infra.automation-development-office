@@ -46,6 +46,12 @@ gitlab_install_postgres_storage_size: "10Gi"
 gitlab_install_postgres_storage_class: ""
 gitlab_install_postgres_host: ""
 gitlab_install_postgres_port: 5432
+# Container memory for managed PostgreSQL, such as 4Gi. Empty keeps the values on
+# an existing Deployment, or requests 4Gi without a limit when none are set.
+gitlab_install_postgres_memory_request: ""
+gitlab_install_postgres_memory_limit: ""
+# Optional overrides for tuned settings, for example {max_locks_per_transaction: 512}.
+gitlab_install_postgres_settings: {}
 gitlab_install_postgres_ready_retries: 36
 gitlab_install_postgres_ready_delay: 10
 gitlab_install_redis_provision: true
@@ -88,5 +94,9 @@ gitlab_install_create_route: true
 gitlab_install_route_name: gitlab
 gitlab_install_route_service: gitlab-webservice-default
 gitlab_install_route_target_port: http-webservice
-gitlab_install_ready_retries: 60
-gitlab_install_ready_delay: 10
+# Wait up to 90 minutes. Loading the schema on a first install is slow, and the
+# migration Job itself may run for 60 minutes.
+gitlab_install_ready_retries: 360
+gitlab_install_ready_delay: 15
+# Stop waiting after this many failed migration attempts. 0 waits for the Job to end.
+gitlab_install_migration_max_failures: 3

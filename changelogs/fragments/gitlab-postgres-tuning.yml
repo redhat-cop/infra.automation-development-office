@@ -1,0 +1,20 @@
+---
+bugfixes:
+  - >-
+    gitlab_install - Tuned managed PostgreSQL for GitLab, including
+    ``max_locks_per_transaction``, so that schema initialization does not fail
+    with ``out of shared memory``. Existing ADO-managed Deployments are updated
+    in place and keep their data and credentials.
+  - >-
+    gitlab_install - Report the actual error when a database migration fails,
+    wait up to 90 minutes for installation, and require ready application
+    workloads before reporting success.
+minor_changes:
+  - >-
+    gitlab_install - Added ``gitlab_install_postgres_memory_request``,
+    ``gitlab_install_postgres_memory_limit``,
+    ``gitlab_install_postgres_settings``,
+    and ``gitlab_install_migration_max_failures``.
+  - >-
+    gitlab_readiness_info - Added a read-only module that waits for GitLab
+    migrations and workloads.

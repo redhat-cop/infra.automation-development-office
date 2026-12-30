@@ -29,6 +29,7 @@
     validate_certs: "{{ gitlab_install_validate_certs }}"
     status_code: [200, 201]
   when: not (gitlab_install_operator_plan.resume | default(false))
+# Operator installation keeps its earlier limit of 60 checks.
 
 - name: Wait for the subscription's InstallPlan
   ansible.builtin.uri:
@@ -40,7 +41,7 @@
     return_content: true
   no_log: true
   register: gitlab_install_olm_sub
-  retries: "{{ gitlab_install_ready_retries | int }}"
+  retries: "{{ [gitlab_install_ready_retries | int, 60] | min }}"
   delay: "{{ gitlab_install_ready_delay | int }}"
   until: >-
     (gitlab_install_olm_sub.json.status.installPlanRef.name | default('')) | length > 0
@@ -56,7 +57,7 @@
     return_content: true
   no_log: true
   register: gitlab_install_olm_installplan
-  retries: "{{ gitlab_install_ready_retries | int }}"
+  retries: "{{ [gitlab_install_ready_retries | int, 60] | min }}"
   delay: "{{ gitlab_install_ready_delay | int }}"
   until: >-
     (gitlab_install_olm_installplan.json | default({})

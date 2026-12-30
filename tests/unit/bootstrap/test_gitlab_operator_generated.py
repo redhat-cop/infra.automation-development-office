@@ -173,3 +173,35 @@ def test_generated_nfs_override(work, cluster, using_aap):
     assert "Using NFS StorageClass shared" in run_generated(work, cluster, repo, using_aap)
     persistence = execution.chart(cluster)["values"]["gitlab"]["gitaly"]["persistence"]
     assert persistence["enabled"] is True and persistence["storageClass"] == "shared"
+
+
+@pytest.mark.parametrize("using_aap", [False, True])
+def test_generated_postgres_tuning_and_migration_failure(work, cluster, using_aap):
+    repo = generate(work, using_aap, {
+        "root_password": "SYNTHETIC-gitlab-root",
+        "storage": "block",
+        "object_storage_endpoint": "https://s3.example.test",
+        "object_storage_access_key": "access",
+        "object_storage_secret_key": "SYNTHETIC-s3",
+    })
+    assert "Verified PostgreSQL settings" in run_generated(work, cluster, repo, using_aap)
+    container = cluster.get("Deployment", "gitlab-postgresql")["spec"]["template"]["spec"]["containers"][0]
+    assert execution.postgres_settings(cluster.get("Deployment", "gitlab-postgresql"))["max_locks_per_transaction"] == "256"
+    del container["args"], container["resources"]
+    container["command"][2] = container["command"][2].replace(' "$@"', "")
+    run_generated(work, cluster, repo, using_aap)
+    run_generated(work, cluster, repo, using_aap)
+    assert cluster.restarts == 1
+
+    def fail(cr):
+        cr["status"] = {"phase": "Preparing"}
+        cluster.put(execution.workload("Job", "gitlab-migrations-abc1234", "migrations", failed=7, conditions=[
+            {"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded", "message": "Job has reached the specified backoff limit"}]))
+        pod = cluster.put(execution.obj("Pod", "migration-x", status={"phase": "Failed", "containerStatuses": [
+            {"name": "migrations", "restartCount": 6, "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}]}))
+        pod["metadata"]["labels"] = {"job-name": "gitlab-migrations-abc1234"}
+        cluster.logs[("migration-x", False)] = "psql:/srv/gitlab/db/structure.sql:59105: ERROR:  out of shared memory\n"
+    cluster.on_apply = fail
+    code, out = execution.run_playbook(work, cluster, repo, ENV, ansible=RUNTIMES.get(using_aap, harness.ANSIBLE))
+    assert code != 0 and "BackoffLimitExceeded" in out and "out of shared memory" in out, out
+    assert cluster.get("Job", "gitlab-migrations-abc1234")

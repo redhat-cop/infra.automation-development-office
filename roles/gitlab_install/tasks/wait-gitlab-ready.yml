@@ -1,20 +1,20 @@
+---
 # yamllint disable rule:line-length
-- name: Wait for GitLab custom resource to report Running
-  ansible.builtin.uri:
-    url: "{{ gitlab_install_api_host }}/apis/apps.gitlab.com/v1beta1/namespaces/{{ name_space }}/gitlabs/gitlab"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ gitlab_install_api_token }}"
+# Read-only wait. ADO never deletes migration Jobs or other GitLab resources here.
+- name: Wait for GitLab migrations and workloads
+  infra.automation_development_office.gitlab_readiness_info:
+    host: "{{ gitlab_install_api_host }}"
+    api_key: "{{ gitlab_install_api_token }}"
     validate_certs: "{{ gitlab_install_validate_certs }}"
-    status_code: [200]
-    return_content: true
-  register: gitlab_install_ready_cr
-  until: >-
-    (gitlab_install_ready_cr.json.status.phase | default('') | lower) in ['running', 'ready']
-  retries: "{{ gitlab_install_ready_retries | default(60) | int }}"
-  delay: "{{ gitlab_install_ready_delay | default(10) | int }}"
-  failed_when: false
-  no_log: true
+    namespace: "{{ name_space }}"
+    retries: "{{ gitlab_install_ready_retries | default(360) | int }}"
+    delay: "{{ gitlab_install_ready_delay | default(15) | int }}"
+    max_failures: "{{ gitlab_install_migration_max_failures | default(3) | int }}"
+  register: gitlab_install_readiness
+
+- name: Report GitLab readiness
+  ansible.builtin.debug:
+    msg: "{{ gitlab_install_readiness.summary }}"
 
 - name: Collect GitLab pods after readiness wait
   kubernetes.core.k8s_info:
@@ -24,16 +24,20 @@
   register: gitlab_install_ready_pods
   failed_when: false
 
+- name: Fail when the GitLab migration failed
+  ansible.builtin.fail:
+    msg: "GitLab database migration failed in {{ name_space }}. {{ gitlab_install_readiness.migration.summary }} {{ gitlab_install_readiness.report }}"
+  when: gitlab_install_readiness.state == 'failed'
+
 - name: Check nodes when GitLab did not become ready
   ansible.builtin.import_tasks: check-gitlab-nodes.yml
-  when: >-
-    (gitlab_install_ready_cr.json.status.phase | default('') | lower) not in ['running', 'ready']
+  when: gitlab_install_readiness.state != 'ready'
 
 - name: Fail when GitLab did not become ready
   ansible.builtin.fail:
     msg: >-
-      GitLab custom resource in {{ name_space }} did not become Running.
-      Phase: {{ gitlab_install_ready_cr.json.status.phase | default('unknown') }}.
+      GitLab in {{ name_space }} did not become ready.
+      {{ [gitlab_install_readiness.summary, gitlab_install_readiness.report] | select | join(' ') }}
       Inspect with 'oc describe gitlab gitlab -n {{ name_space }}' and
       'oc get events -n {{ name_space }}', correct the cause, then rerun.
       {{
@@ -41,8 +45,7 @@
         | default([])
         | infra.automation_development_office.gitlab_sanitize_pod_status
       }}
-  when: >-
-    (gitlab_install_ready_cr.json.status.phase | default('') | lower) not in ['running', 'ready']
+  when: gitlab_install_readiness.state != 'ready'
 
 - name: Verify GitLab Route TLS termination
   kubernetes.core.k8s_info:
