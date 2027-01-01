@@ -21,6 +21,17 @@
       (got '{{ ocp_namespace_effective | default('') }}').
       Refusing lists, wildcards, and empty names.
 
+# Older ACM and OpenShift Virtualization playbooks call this role after
+# ocp_operator_uninstall has already decided whether the namespace can go.
+- name: Check whether operator uninstall already handled this namespace
+  ansible.builtin.set_fact:
+    ocp_namespace_already_handled: >-
+      {{
+        (state | default('present')) == 'absent'
+        and ocp_namespace_effective in (ocp_operator_uninstall_handled_namespaces | default([]))
+      }}
+  changed_when: false
+
 - name: Refuse protected namespaces before delete or advanced cleanup
   ansible.builtin.assert:
     that:
@@ -57,6 +68,7 @@
 - name: Advanced cleanup before delete
   ansible.builtin.include_tasks: advanced_cleanup.yml
   when:
+    - not (ocp_namespace_already_handled | bool)
     - (state | default('present')) == 'absent'
     - (ocp_namespace_existing.resources | default([]) | length) > 0
     - ocp_namespace_advanced_cleanup_requested | bool
@@ -108,6 +120,7 @@
     wait_timeout: "{{ ocp_namespace_delete_wait_timeout | default(45) | int }}"
   register: ocp_namespace_result
   failed_when: false
+  when: not (ocp_namespace_already_handled | bool)
 
 - name: Confirm namespace is Active after create
   kubernetes.core.k8s_info:
@@ -144,7 +157,9 @@
   retries: "{{ ocp_namespace_terminating_retries | default(24) | int }}"
   delay: "{{ ocp_namespace_terminating_delay | default(5) | int }}"
   failed_when: false
-  when: (state | default('present')) == 'absent'
+  when:
+    - (state | default('present')) == 'absent'
+    - not (ocp_namespace_already_handled | bool)
 
 - name: Advanced cleanup after delete when the namespace is still present
   ansible.builtin.include_tasks: advanced_cleanup.yml

@@ -1,0 +1,39 @@
+---
+# Read-only. ADO keeps observability storage and credentials, and never
+# changes cluster monitoring settings.
+- name: OpenShift ACM | Read the observability namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: "{{ ocp_acm_observability_namespace }}"
+  register: ocp_acm_kept_namespace
+  failed_when: false
+
+- name: OpenShift ACM | Read observability volume claims
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    namespace: "{{ ocp_acm_observability_namespace }}"
+  register: ocp_acm_kept_claims
+  failed_when: false
+
+- name: OpenShift ACM | Read the cluster monitoring configuration
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: cluster-monitoring-config
+    namespace: openshift-monitoring
+  register: ocp_acm_kept_monitoring
+  failed_when: false
+
+- name: OpenShift ACM | Show what was kept
+  ansible.builtin.debug:
+    msg: >-
+      {{
+        {
+          'observability_namespace': ocp_acm_observability_namespace,
+          'observability': ocp_acm_kept_namespace,
+          'claims': ocp_acm_kept_claims,
+          'monitoring': ocp_acm_kept_monitoring
+        } | infra.automation_development_office.ocp_acm_uninstall_report
+      }}

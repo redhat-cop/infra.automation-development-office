@@ -1,0 +1,159 @@
+---
+# yamllint disable rule:line-length
+# Remove an OLM operator after its custom resources are gone:
+# Subscription, CSV, operator deployments, InstallPlans, OperatorGroup,
+# stale webhooks, console plug-ins, namespace, and optionally empty CRDs.
+- name: Uninstall | Find the installed operator
+  ansible.builtin.include_tasks: discover.yml
+
+# The Subscription goes first so OLM cannot reinstall the CSV.
+- name: Uninstall | Remove the Subscription, CSV, and operator deployments
+  ansible.builtin.include_tasks: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: >-
+      {{
+        ocp_operator_uninstall_operator.subscriptions
+        + ocp_operator_uninstall_operator.csvs
+        + ocp_operator_uninstall_operator.deployments
+      }}
+
+- name: Uninstall | Clean up after the operator
+  when: not ansible_check_mode
+  block:
+    - name: Uninstall | Look for remaining Subscriptions
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: Subscription
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+      register: ocp_operator_uninstall_other_subscriptions
+
+    - name: Uninstall | Look for remaining ClusterServiceVersions
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: ClusterServiceVersion
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+      register: ocp_operator_uninstall_other_csvs
+
+    - name: Uninstall | Look for remaining InstallPlans
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: InstallPlan
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+      register: ocp_operator_uninstall_other_installplans
+
+    - name: Uninstall | Look for OperatorGroups
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1
+        kind: OperatorGroup
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+      register: ocp_operator_uninstall_operatorgroups
+
+    - name: Uninstall | Read the operator namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ ocp_operator_uninstall_operator.namespace }}"
+      register: ocp_operator_uninstall_namespace_info
+
+    - name: Uninstall | Look for workloads and storage in the namespace
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+      loop:
+        - {api_version: apps/v1, kind: Deployment}
+        - {api_version: apps/v1, kind: StatefulSet}
+        - {api_version: apps/v1, kind: DaemonSet}
+        - {api_version: batch/v1, kind: CronJob}
+        - {api_version: batch/v1, kind: Job}
+        - {api_version: v1, kind: Pod}
+        - {api_version: v1, kind: PersistentVolumeClaim}
+        - {api_version: snapshot.storage.k8s.io/v1, kind: VolumeSnapshot}
+        - {api_version: objectbucket.io/v1alpha1, kind: ObjectBucketClaim}
+      loop_control:
+        label: "{{ item.kind }}"
+      register: ocp_operator_uninstall_workloads
+      when:
+        - ocp_operator_uninstall_remove_namespace | bool
+        - ocp_operator_uninstall_namespace_info.resources | length > 0
+
+    - name: Uninstall | Look for credential Secrets in the namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: "{{ ocp_operator_uninstall_operator.namespace }}"
+        label_selectors:
+          - "{{ item }}"
+      loop: "{{ ocp_operator_uninstall_keep_secret_selectors }}"
+      register: ocp_operator_uninstall_secrets
+      no_log: true
+      when:
+        - ocp_operator_uninstall_remove_namespace | bool
+        - ocp_operator_uninstall_namespace_info.resources | length > 0
+
+    - name: Uninstall | Decide what else to remove
+      ansible.builtin.set_fact:
+        ocp_operator_uninstall_cleanup: >-
+          {{
+            {
+              'operator': ocp_operator_uninstall_operator,
+              'subscriptions': ocp_operator_uninstall_other_subscriptions,
+              'csvs': ocp_operator_uninstall_other_csvs,
+              'installplans': ocp_operator_uninstall_other_installplans,
+              'operatorgroups': ocp_operator_uninstall_operatorgroups,
+              'namespace_info': ocp_operator_uninstall_namespace_info,
+              'workloads': ocp_operator_uninstall_workloads.results
+                           | default([]),
+              'secrets': ocp_operator_uninstall_secrets.results | default([]),
+              'remove_namespace': ocp_operator_uninstall_remove_namespace,
+              'shared_namespace':
+                ocp_operator_uninstall_operator.namespace
+                | infra.automation_development_office.ocp_absent_cleanup_namespace_delete_blocked
+            } | infra.automation_development_office.ocp_uninstall_cleanup
+          }}
+
+    - name: Uninstall | Remove InstallPlans and the OperatorGroup
+      ansible.builtin.include_tasks: delete.yml
+      vars:
+        ocp_operator_uninstall_targets: >-
+          {{
+            ocp_operator_uninstall_cleanup.installplans
+            + ocp_operator_uninstall_cleanup.operatorgroups
+          }}
+
+    - name: Uninstall | Report what was kept
+      ansible.builtin.debug:
+        msg: "{{ ocp_operator_uninstall_cleanup.notes }}"
+      when: ocp_operator_uninstall_cleanup.notes | length > 0
+
+    - name: Uninstall | Remove the empty operator namespace
+      ansible.builtin.include_tasks: delete.yml
+      vars:
+        ocp_operator_uninstall_targets: >-
+          {{ ocp_operator_uninstall_cleanup.namespaces }}
+
+    - name: Uninstall | Remove stale webhooks left by the operator
+      ansible.builtin.include_tasks: webhooks.yml
+      when: ocp_operator_uninstall_webhook_namespaces | length > 0
+
+    - name: Uninstall | Remove console plug-in entries
+      ansible.builtin.include_tasks: console.yml
+      when: ocp_operator_uninstall_console_plugins | length > 0
+
+    - name: Uninstall | Remove empty CRDs owned by the operator
+      ansible.builtin.include_tasks: crds.yml
+      when: ocp_operator_uninstall_remove_crds | bool
+
+# Playbooks generated by earlier releases still call ocp_operator_subscription,
+# ocp_operatorgroups, and ocp_namespace afterwards. Those roles skip their
+# absent path for namespaces listed here.
+- name: Uninstall | Record that this namespace was handled
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_handled_namespaces: >-
+      {{
+        (
+          (ocp_operator_uninstall_handled_namespaces | default([]))
+          + [ocp_operator_uninstall_namespace,
+             ocp_operator_uninstall_operator.namespace]
+        ) | unique
+      }}

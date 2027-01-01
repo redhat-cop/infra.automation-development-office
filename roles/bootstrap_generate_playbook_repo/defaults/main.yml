@@ -46,6 +46,7 @@ bootstrap_generate_playbook_repo_component_map:
     - acm
     - cert_manager
     - console
+    - console_banner
     - devspaces
     - dev_hub
     - dirsrv
@@ -394,6 +395,12 @@ bootstrap_generate_playbook_repo_generated_playbooks:
     dest: playbooks/openshift/ado-configure-console-banner-bootstrap.yml
     target_platform: openshift
     category: platform
+    app: console_banner
+
+  - src: openshift/ado-configure-console-plugins-bootstrap.yml
+    dest: playbooks/openshift/ado-configure-console-plugins-bootstrap.yml
+    target_platform: openshift
+    category: platform
     app: console
 
   - src: openshift/ado-enable-integrated-image-registry-bootstrap.yml
@@ -724,6 +731,12 @@ bootstrap_generate_playbook_repo_generated_playbooks:
 
   - src: provision/ado-provision-openshift-virt-vm-bootstrap.yml
     dest: playbooks/provision/ado-provision-openshift-virt-vm-bootstrap.yml
+    target_platform: openshift
+    category: provision
+    app: openshift_virt
+
+  - src: provision/ado-provision-openshift-virt-vms-bootstrap.yml
+    dest: playbooks/provision/ado-provision-openshift-virt-vms-bootstrap.yml
     target_platform: openshift
     category: provision
     app: openshift_virt

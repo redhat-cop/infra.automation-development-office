@@ -126,6 +126,7 @@ mock_roles:
     - infra.automation_development_office.ocp_oidc_auth
     - infra.automation_development_office.ocp_operator_defaults
     - infra.automation_development_office.ocp_operator_subscription
+    - infra.automation_development_office.ocp_operator_uninstall
     - infra.automation_development_office.ocp_operatorgroups
     - infra.automation_development_office.ocp_print_crd
     - infra.automation_development_office.ocp_pull_secrets

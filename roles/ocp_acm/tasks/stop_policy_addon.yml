@@ -1,0 +1,53 @@
+---
+# yamllint disable rule:line-length
+# Deleting MultiClusterHub can remove the controllers that finish the
+# config-policy-controller add-on's cleanup, which leaves that add-on stuck.
+# Turning the add-on off first lets it clean up while they still run.
+- name: OpenShift ACM | Disable the policy controller for the local cluster
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: "{{ ocp_acm_uninstall.policy_addon.config.api_version }}"
+      kind: KlusterletAddonConfig
+      metadata:
+        name: "{{ ocp_acm_uninstall.policy_addon.config.name }}"
+        namespace: "{{ ocp_acm_uninstall.policy_addon.config.namespace }}"
+      spec:
+        policyController:
+          enabled: false
+  when: ocp_acm_uninstall.policy_addon.enabled | bool
+  failed_when: false
+
+- name: OpenShift ACM | Wait for the policy add-on to start deleting
+  kubernetes.core.k8s_info:
+    api_version: "{{ ocp_acm_uninstall.policy_addon.addon.api_version }}"
+    kind: ManagedClusterAddOn
+    name: "{{ ocp_acm_uninstall.policy_addon.addon.name }}"
+    namespace: "{{ ocp_acm_uninstall.policy_addon.addon.namespace }}"
+  register: ocp_acm_policy_addon
+  until: >-
+    (ocp_acm_policy_addon.resources | default([]) | length) == 0
+    or ocp_acm_policy_addon.resources[0].metadata.deletionTimestamp is defined
+  retries: "{{ ocp_acm_absent_policy_addon_retries | int }}"
+  delay: "{{ ocp_acm_uninstall_delay | int }}"
+  failed_when: false
+
+- name: OpenShift ACM | Wait for the policy add-on to finish cleanup
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: delete.yml
+  vars:
+    ocp_operator_uninstall_targets:
+      - "{{ ocp_acm_uninstall.policy_addon.addon }}"
+  when: >-
+    (ocp_acm_policy_addon.resources | default([]) | length) > 0
+    and ocp_acm_policy_addon.resources[0].metadata.deletionTimestamp is defined
+
+- name: OpenShift ACM | Note that MultiClusterHub will remove the policy add-on
+  ansible.builtin.debug:
+    msg: >-
+      The config-policy-controller add-on did not start deleting early.
+      Continuing with the standard MultiClusterHub removal.
+  when: >-
+    (ocp_acm_policy_addon.resources | default([]) | length) > 0
+    and ocp_acm_policy_addon.resources[0].metadata.deletionTimestamp is not defined

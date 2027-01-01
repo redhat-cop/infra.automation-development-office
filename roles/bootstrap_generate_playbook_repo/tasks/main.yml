@@ -189,6 +189,67 @@
         )
       }}
 
+- name: Generate playbook repo | Resolve OpenShift Virt lifecycle options
+  ansible.builtin.set_fact:
+    bootstrap_generate_playbook_repo_openshift_virt_options: >-
+      {{
+        (
+          bootstrap_generate_env_vars_preflight.component_options.openshift_virt
+          if (
+            bootstrap_generate_env_vars_preflight is defined
+            and bootstrap_generate_env_vars_preflight.component_options is defined
+            and bootstrap_generate_env_vars_preflight.component_options.openshift_virt is defined
+          )
+          else ['single_vm']
+        )
+        | map('string')
+        | list
+      }}
+  when: not (bootstrap_generate_playbook_repo_dump_catalog | bool)
+
+- name: Generate playbook repo | Drop Single VM playbook unless Single VM is selected
+  ansible.builtin.set_fact:
+    bootstrap_generate_playbook_repo_selected_playbooks: >-
+      {{
+        bootstrap_generate_playbook_repo_selected_playbooks
+        | rejectattr(
+            'dest',
+            'equalto',
+            'playbooks/provision/ado-provision-openshift-virt-vm-bootstrap.yml'
+          )
+        | list
+      }}
+  when:
+    - not (bootstrap_generate_playbook_repo_dump_catalog | bool)
+    - >-
+      'single_vm' not in (
+        bootstrap_generate_playbook_repo_openshift_virt_options | default(['single_vm'])
+      )
+    - >-
+      (
+        bootstrap_generate_playbook_repo_openshift_virt_options | default([])
+        | length
+      ) > 0
+
+- name: Generate playbook repo | Drop bulk VM playbook unless Bulk VM is selected
+  ansible.builtin.set_fact:
+    bootstrap_generate_playbook_repo_selected_playbooks: >-
+      {{
+        bootstrap_generate_playbook_repo_selected_playbooks
+        | rejectattr(
+            'dest',
+            'equalto',
+            'playbooks/provision/ado-provision-openshift-virt-vms-bootstrap.yml'
+          )
+        | list
+      }}
+  when:
+    - not (bootstrap_generate_playbook_repo_dump_catalog | bool)
+    - >-
+      'bulk_vm' not in (
+        bootstrap_generate_playbook_repo_openshift_virt_options | default(['single_vm'])
+      )
+
 # Match Contoller workflow/JT gates: cert_manager app covers four playbooks, but
 # Default Ingress alone must not pull IdM ACME / AWSPCA; those follow mode.
 # Skip when dumping the full catalog (component=all, selected_components unset

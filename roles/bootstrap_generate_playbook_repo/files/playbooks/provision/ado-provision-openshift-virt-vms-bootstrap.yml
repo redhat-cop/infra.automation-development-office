@@ -1,0 +1,132 @@
+---
+# yamllint disable rule:line-length
+- name: ADO | Provision OpenShift Virtualization VMs
+  hosts: localhost
+  gather_facts: false
+  vars:
+    component: openshift_virt
+    # Bulk provisioning loops the same ocp_virtualization role as the Single VM
+    # playbook. The reviewed list is openshift_virt_bulk.vms in vars_openshift_virt.yml.
+    # Shared defaults (storage, network, boot image, SSH key) come from the Single VM
+    # provision_openshift_virt_* values. This playbook does not run Self Service.
+    validate_certs: >-
+      {{
+        not (
+          (
+            provision_openshift_virt_skip_tls_verify
+            | default(
+                skip_tls_verify
+                | default(not (verify_ssl | default(false) | bool)),
+                true
+              )
+          ) | bool
+        )
+      }}
+    ado_virt_bulk_shared:
+      namespace: "{{ provision_openshift_virt_namespace | default('ado-built-vm') }}"
+      source_name: "{{ provision_openshift_virt_source_name | default('rhel9') }}"
+      source_namespace: "{{ provision_openshift_virt_source_namespace | default('openshift-virtualization-os-images') }}"
+      preference: "{{ provision_openshift_virt_preference | default('rhel.9') }}"
+      instance_type: "{{ provision_openshift_virt_instance_type | default('custom') }}"
+      cpu_cores: "{{ provision_openshift_virt_cpu_cores | default(2) }}"
+      memory: "{{ provision_openshift_virt_memory | default('4Gi') }}"
+      storage_class: "{{ provision_openshift_virt_storage_class | default('') }}"
+      root_disk_size: "{{ provision_openshift_virt_root_disk_size | default('40Gi') }}"
+      network_mode: "{{ provision_openshift_virt_network_mode | default('bridge') }}"
+      network_name: "{{ provision_openshift_virt_network_name | default('lan') }}"
+      multus_network_name: "{{ provision_openshift_virt_multus_network_name | default('') }}"
+      cloud_user: "{{ provision_openshift_virt_cloud_user | default('cloud-user') }}"
+      ssh_public_key: "{{ provision_openshift_virt_ssh_public_key | default('') }}"
+      prefix_length: "{{ provision_openshift_virt_prefix_length | default(24) }}"
+      gateway: "{{ provision_openshift_virt_gateway | default('') }}"
+      dns_servers: "{{ provision_openshift_virt_dns_servers | default('') }}"
+      interface_name: "{{ provision_openshift_virt_interface_name | default('eth0') }}"
+      start: "{{ provision_openshift_virt_start | default(true) }}"
+  vars_files:
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/infra_config_vars.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_openshift.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_{{ component }}.yml"
+    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vars_{{ component }}.yml"
+  environment:
+    K8S_AUTH_HOST: >-
+      {{
+        provision_openshift_virt_api_host
+        | default(host | default(''), true)
+      }}
+    K8S_AUTH_API_KEY: >-
+      {{
+        provision_openshift_virt_api_token
+        | default(token | default(''), true)
+      }}
+    K8S_AUTH_VERIFY_SSL: "{{ validate_certs | bool | ternary('yes', 'no') }}"
+  pre_tasks:
+    - name: Resolve vars for component from framework defaults + env overrides
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.bootstrap_resolve_component
+
+    - name: Build the reviewed bulk VM list
+      ansible.builtin.set_fact:
+        ado_virt_bulk_plan: >-
+          {{
+            (openshift_virt_bulk | default({}))
+            | infra.automation_development_office.ocp_virt_bulk_plan(ado_virt_bulk_shared)
+          }}
+
+    - name: Refuse a bulk list that is empty or invalid
+      ansible.builtin.assert:
+        that:
+          - (ado_virt_bulk_plan.problems | default([]) | length) == 0
+          - (ado_virt_bulk_plan.vms | default([]) | length) > 0
+        fail_msg: >-
+          Bulk VM provisioning refused this run:
+          {{ (ado_virt_bulk_plan.problems | default(['the VM list is empty'])) | join(' ') }}
+        quiet: true
+
+    - name: Namespaces used by the reviewed VM list
+      ansible.builtin.set_fact:
+        ado_virt_bulk_namespaces: >-
+          {{
+            ado_virt_bulk_plan.vms
+            | map(attribute='namespace')
+            | unique
+            | list
+          }}
+  tasks:
+    - name: Ensure each VM namespace exists
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_namespace
+      vars:
+        name_space: "{{ item }}"
+      loop: "{{ ado_virt_bulk_namespaces }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Create each reviewed virtual machine
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_virtualization
+      vars:
+        vm_name: "{{ item.vm_name }}"
+        vm_namespace: "{{ item.namespace }}"
+        source_kind: "{{ item.source_kind }}"
+        source_name: "{{ item.source_name }}"
+        source_namespace: "{{ item.source_namespace }}"
+        preference: "{{ item.preference }}"
+        instance_type: "{{ item.instance_type }}"
+        cpu_cores: "{{ item.cpu_cores }}"
+        memory: "{{ item.memory }}"
+        storage_class: "{{ item.storage_class }}"
+        root_disk_size: "{{ item.root_disk_size }}"
+        network_mode: "{{ item.network_mode }}"
+        network_name: "{{ item.network_name }}"
+        multus_network_name: "{{ item.multus_network_name }}"
+        app_label: "{{ item.vm_name }}"
+        vm_start: "{{ item.start }}"
+        vm_state: "{{ state | default('present') }}"
+        wait_timeout: "{{ provision_openshift_virt_wait_timeout | default(3600) }}"
+        cloud_init_user_data: "{{ item.cloud_init_user_data }}"
+        cloud_init_network_data: "{{ item.cloud_init_network_data }}"
+        validate_certs: "{{ validate_certs }}"
+      loop: "{{ ado_virt_bulk_plan.vms }}"
+      loop_control:
+        label: "{{ item.namespace }}/{{ item.vm_name }}"
+# yamllint enable rule:line-length

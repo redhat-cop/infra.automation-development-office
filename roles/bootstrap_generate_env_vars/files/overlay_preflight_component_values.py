@@ -5139,6 +5139,46 @@ def merge_component(component, cfg):
                 vars_data["name_space"] = public_values.get("namespace")
                 vars_data_changed = True
 
+        if component == "console":
+            def _plugin_names(value):
+                if isinstance(value, str):
+                    items = [
+                        part.strip()
+                        for part in value.replace(";", ",").split(",")
+                        if part.strip()
+                    ]
+                elif isinstance(value, list):
+                    items = [str(part).strip() for part in value if str(part).strip()]
+                else:
+                    items = []
+                return list(dict.fromkeys(items))
+
+            enable_plugins = _plugin_names(
+                first_present(
+                    public_values.get("enable_plugins"),
+                    public_values.get("ocp_console_plugins_enable"),
+                    [],
+                )
+            )
+            disable_plugins = _plugin_names(
+                first_present(
+                    public_values.get("disable_plugins"),
+                    public_values.get("ocp_console_plugins_disable"),
+                    [],
+                )
+            )
+            vars_data["ocp_console_plugins_enable"] = enable_plugins
+            vars_data["ocp_console_plugins_disable"] = disable_plugins
+            vars_data["console_plugins_enable"] = enable_plugins
+            vars_data["console_plugins_disable"] = disable_plugins
+            vars_data.setdefault("component_config", {}).setdefault("console", {})
+            vars_data["component_config"]["console"]["enable_plugins"] = enable_plugins
+            vars_data["component_config"]["console"]["disable_plugins"] = disable_plugins
+            for stale_key in ("hostname", "storage", "replicas"):
+                vars_data.pop(stale_key, None)
+                vars_data["component_config"]["console"].pop(stale_key, None)
+            vars_data_changed = True
+
         if component == "openshift_virt":
             openshift_values = preflight.get("openshift") or {}
             openshift_skip_tls = as_bool(
@@ -5231,6 +5271,48 @@ def merge_component(component, cfg):
                 vars_data["openshift_virt_self_service_policy"] = (
                     normalize_virt_self_service(public_values.get("self_service"))
                 )
+
+            virt_short_to_provision = {
+                "vm_name": "provision_openshift_virt_vm_name",
+                "hostname": "provision_openshift_virt_hostname",
+                "namespace": "provision_openshift_virt_namespace",
+                "source_kind": "provision_openshift_virt_source_kind",
+                "source_name": "provision_openshift_virt_source_name",
+                "source_namespace": "provision_openshift_virt_source_namespace",
+                "instance_type": "provision_openshift_virt_instance_type",
+                "preference": "provision_openshift_virt_preference",
+                "cpu_cores": "provision_openshift_virt_cpu_cores",
+                "memory": "provision_openshift_virt_memory",
+                "storage_class": "provision_openshift_virt_storage_class",
+                "root_disk_size": "provision_openshift_virt_root_disk_size",
+                "network_mode": "provision_openshift_virt_network_mode",
+                "network_name": "provision_openshift_virt_network_name",
+                "multus_network_name": "provision_openshift_virt_multus_network_name",
+                "cloud_user": "provision_openshift_virt_cloud_user",
+                "ssh_public_key": "provision_openshift_virt_ssh_public_key",
+                "enable_root_ssh": "provision_openshift_virt_enable_root_ssh",
+                "interface_name": "provision_openshift_virt_interface_name",
+                "start": "provision_openshift_virt_start",
+                "wait_timeout": "provision_openshift_virt_wait_timeout",
+                "app_label": "provision_openshift_virt_app_label",
+            }
+            for source_key, target_key in virt_short_to_provision.items():
+                if source_key in public_values and public_values.get(source_key) is not None:
+                    vars_data[target_key] = public_values.get(source_key)
+                    vars_data_changed = True
+
+            virt_opts = (
+                (preflight.get("component_options") or {}).get("openshift_virt")
+            )
+            if not isinstance(virt_opts, list) or not virt_opts:
+                virt_opts = ["single_vm"]
+            vars_data["openshift_virt_selected_options"] = [
+                str(item).strip() for item in virt_opts if str(item).strip()
+            ]
+            bulk = public_values.get("bulk") if isinstance(public_values.get("bulk"), dict) else {}
+            vars_data["openshift_virt_bulk"] = bulk
+            vars_data_changed = True
+            passthrough_public_values.pop("bulk", None)
 
         if component == "ec2_ami_copy":
             ec2_ami_copy_mapping = {

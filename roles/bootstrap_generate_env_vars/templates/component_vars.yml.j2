@@ -427,6 +427,9 @@ openshift_virt_network_defaults:
 provision_openshift_virt_app_label: {{ bootstrap_generate_env_vars_openshift_virt_app_label | default('satellite-server', true) | to_json }}
 provision_openshift_virt_start: {{ bootstrap_generate_env_vars_openshift_virt_start | default(true) | bool | lower }}
 provision_openshift_virt_wait_timeout: {{ bootstrap_generate_env_vars_openshift_virt_wait_timeout | default(3600, true) | int }}
+{% set virt_opts = bootstrap_generate_env_vars_preflight.component_options.openshift_virt | default(['single_vm']) if bootstrap_generate_env_vars_preflight is defined else ['single_vm'] %}
+openshift_virt_selected_options: {{ virt_opts | to_json }}
+openshift_virt_bulk: {{ openshift_virt_config.bulk | default({}) | to_json }}
 
 {% elif component_name == 'ec2_ami_copy' %}
 {% set ec2_ami_copy_config = bootstrap_generate_env_vars_preflight.component_config.ec2_ami_copy | default({}) if bootstrap_generate_env_vars_preflight is defined else {} %}
@@ -701,6 +704,23 @@ components_env:
 {% for profile in descheduler_profiles %}
       - {{ profile }}
 {% endfor %}
+
+{% elif component_name == 'console' %}
+{% set console_cfg = (
+  bootstrap_generate_env_vars_preflight.component_config.console
+  | default({})
+  if bootstrap_generate_env_vars_preflight is defined
+  else {}
+) %}
+{% set console_enable = console_cfg.enable_plugins | default([]) %}
+{% set console_disable = console_cfg.disable_plugins | default([]) %}
+ocp_console_plugins_enable: {{ console_enable | to_json }}
+ocp_console_plugins_disable: {{ console_disable | to_json }}
+console_plugins_enable: {{ console_enable | to_json }}
+console_plugins_disable: {{ console_disable | to_json }}
+
+{% elif component_name == 'console_banner' %}
+# Banner values are overlaid from OpenShift Console Banner fields.
 
 {% elif component_name == 'openshift_networking' %}
 {% set net_cfg = bootstrap_generate_env_vars_preflight.component_config.openshift_networking | default({}) if bootstrap_generate_env_vars_preflight is defined else {} %}

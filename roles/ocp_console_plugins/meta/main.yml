@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: Automation Development Office
+  description: >-
+    Enable or disable registered OpenShift ConsolePlugin resources on the
+    cluster Console operator without changing unrelated enabled plug-ins.
+  company: Automation Development Office
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.17.0"
+  galaxy_tags: []
+dependencies: []

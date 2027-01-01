@@ -337,6 +337,12 @@ components_defaults:
     cve_analyzer_acs_validate_certs: false
     cve_analyzer_grafana_validate_certs: false
 
+  console:
+    ocp_console_plugins_enable: []
+    ocp_console_plugins_disable: []
+    console_plugins_enable: []
+    console_plugins_disable: []
+
   console_banner:
     console_banner_state: present
 

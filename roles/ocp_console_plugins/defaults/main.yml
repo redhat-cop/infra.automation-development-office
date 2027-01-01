@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+---
+# Plug-in names to add to consoles.operator.openshift.io/cluster spec.plugins.
+# Names must already exist as ConsolePlugin resources. This role does not
+# install operators.
+ocp_console_plugins_enable: []
+
+# Plug-in names to remove from spec.plugins. Plugins that are not listed in
+# enable or disable stay as they are on the cluster.
+ocp_console_plugins_disable: []

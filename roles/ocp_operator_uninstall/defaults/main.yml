@@ -1,0 +1,39 @@
+---
+# Shared steps for removing an OLM operator. Component roles such as ocp_acm
+# and ocp_virtualization_install call these tasks. This role never removes
+# finalizers.
+
+# --- Operator identity (discover.yml, main.yml) ---
+# CRDs the operator owns. A CSV that owns one of these is this operator.
+ocp_operator_uninstall_owned_crds: []
+# Known OLM package names and CSV name prefixes. They help when the CSV or
+# its identity label is missing.
+ocp_operator_uninstall_packages: []
+ocp_operator_uninstall_csv_names: []
+# Namespace to check for leftovers when no operator is installed.
+ocp_operator_uninstall_namespace: ""
+
+# --- Reading custom resources (read.yml) ---
+ocp_operator_uninstall_read_crds: []
+
+# --- Deleting and waiting (delete.yml) ---
+ocp_operator_uninstall_targets: []
+ocp_operator_uninstall_retries: 60
+ocp_operator_uninstall_delay: 10
+# Diagnostics shown when a resource is not removed in time.
+ocp_operator_uninstall_related_crds: []
+ocp_operator_uninstall_watch_namespace: ""
+ocp_operator_uninstall_hint: ""
+
+# --- After the operator is removed (main.yml) ---
+ocp_operator_uninstall_remove_namespace: true
+ocp_operator_uninstall_remove_crds: false
+# Label selectors for credential Secrets. The namespace is kept if any exist.
+ocp_operator_uninstall_keep_secret_selectors: []
+# Console plug-in entries to drop once their ConsolePlugin is gone.
+ocp_operator_uninstall_console_plugins: []
+
+# --- Stale webhooks (webhooks.yml) ---
+ocp_operator_uninstall_webhook_names: []
+ocp_operator_uninstall_webhook_labels: {}
+ocp_operator_uninstall_webhook_namespaces: []

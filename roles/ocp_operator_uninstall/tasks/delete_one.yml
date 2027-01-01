@@ -1,0 +1,74 @@
+---
+# yamllint disable rule:line-length
+- name: Uninstall | Check whether the resource still exists
+  kubernetes.core.k8s_info:
+    api_version: "{{ ocp_operator_uninstall_target.api_version }}"
+    kind: "{{ ocp_operator_uninstall_target.kind }}"
+    name: "{{ ocp_operator_uninstall_target.name }}"
+    namespace: >-
+      {{ ocp_operator_uninstall_target.namespace | default(omit, true) }}
+  register: ocp_operator_uninstall_before
+
+- name: Uninstall | Report what check mode would remove
+  ansible.builtin.debug:
+    msg: >-
+      Check mode: would remove {{ ocp_operator_uninstall_target.kind }}
+      {{ ocp_operator_uninstall_target.name }}.
+  when:
+    - ansible_check_mode
+    - ocp_operator_uninstall_before.resources | length > 0
+
+- name: Uninstall | Remove the resource
+  when:
+    - not ansible_check_mode
+    - ocp_operator_uninstall_before.resources | length > 0
+  block:
+    - name: Uninstall | Request deletion
+      when:
+        - not ocp_operator_uninstall_target.wait_only
+        - >-
+          ocp_operator_uninstall_before.resources[0].metadata.deletionTimestamp
+          is not defined
+      block:
+        - name: Uninstall | Delete the resource
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "{{ ocp_operator_uninstall_target.api_version }}"
+            kind: "{{ ocp_operator_uninstall_target.kind }}"
+            name: "{{ ocp_operator_uninstall_target.name }}"
+            namespace: >-
+              {{
+                ocp_operator_uninstall_target.namespace | default(omit, true)
+              }}
+          register: ocp_operator_uninstall_deleted
+      rescue:
+        - name: Uninstall | Stop when the delete request is rejected
+          ansible.builtin.fail:
+            msg: >-
+              Could not delete {{ ocp_operator_uninstall_target.kind }}
+              {{ ocp_operator_uninstall_target.name }}:
+              {{ ocp_operator_uninstall_deleted.msg | default('unknown error') }}.
+              ADO stopped here and ran no later uninstall
+              steps. Resolve the reported cause, then rerun
+              with state=absent.
+
+    - name: Uninstall | Wait for normal cleanup to finish
+      kubernetes.core.k8s_info:
+        api_version: "{{ ocp_operator_uninstall_target.api_version }}"
+        kind: "{{ ocp_operator_uninstall_target.kind }}"
+        name: "{{ ocp_operator_uninstall_target.name }}"
+        namespace: >-
+          {{ ocp_operator_uninstall_target.namespace | default(omit, true) }}
+      register: ocp_operator_uninstall_after
+      until: >-
+        ocp_operator_uninstall_after.resources is defined
+        and ocp_operator_uninstall_after.resources | length == 0
+      retries: "{{ ocp_operator_uninstall_retries | int }}"
+      delay: "{{ ocp_operator_uninstall_delay | int }}"
+      failed_when: false
+
+    - name: Uninstall | Explain why the resource is still present
+      ansible.builtin.include_tasks: stuck.yml
+      when: >-
+        ocp_operator_uninstall_after.resources is not defined
+        or ocp_operator_uninstall_after.resources | length > 0

@@ -1,0 +1,17 @@
+---
+# Result: ocp_operator_uninstall_apis for the CRDs that exist.
+- name: Uninstall | Read CRDs
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: "{{ item }}"
+  loop: "{{ ocp_operator_uninstall_api_crds }}"
+  register: ocp_operator_uninstall_crd_info
+
+- name: Uninstall | Choose a served API version for each CRD
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_apis: >-
+      {{
+        ocp_operator_uninstall_crd_info.results | default([])
+        | infra.automation_development_office.ocp_uninstall_apis
+      }}

@@ -1,0 +1,51 @@
+---
+# yamllint disable rule:line-length
+# Bulk provisioning for OpenShift Virtualization. The VM list is generated from
+# the Preflight review and stored in vars_openshift_virt.yml. Survey fields stay
+# limited to environment and create/remove so a launch cannot replace the list
+# by accident. Static IPs stay in the encrypted environment defaults.
+controller_templates:
+  - name: ADO | Provision OpenShift Virt VMs
+    description: >-
+      Create the reviewed list of OpenShift Virtualization VMs. Each VM uses the
+      ocp_virtualization role. Shared storage, network and boot image come from
+      the Single VM defaults.
+    organization: '{{ bootstrap_controller_organization }}'
+    playbook: >-
+      playbooks/provision/ado-provision-openshift-virt-vms-bootstrap.yml
+    inventory: '{{ bootstrap_controller_inventory_name }}'
+    project: '{{ bootstrap_controller_project_name }}'
+    execution_environment: >-
+      {{ bootstrap_controller_execution_environment_name }}
+    credentials:
+      - '{{ bootstrap_controller_creds }}'
+    related: null
+    labels:
+      - name: ADO | bootstrap
+        organization: '{{ bootstrap_controller_organization }}'
+      - name: ADO | provision
+        organization: '{{ bootstrap_controller_organization }}'
+      - name: ADO | openshift-virt
+        organization: '{{ bootstrap_controller_organization }}'
+    extra_vars: {}
+    survey_enabled: true
+    survey_spec:
+      name: ADO | Provision OpenShift Virt VMs Survey
+      description: Create or remove the reviewed bulk VM list
+      spec:
+        - question_name: ADO | Do you want to create or remove?
+          question_description: >-
+            Create (present) or remove (absent) the VMs in the generated list
+          required: true
+          type: multiplechoice
+          variable: state
+          choices: '{{ bootstrap_controller_state_choices }}'
+          default: '{{ bootstrap_controller_default_state }}'
+        - question_name: ADO | What environment?
+          question_description: Target environment
+          required: true
+          type: multiplechoice
+          variable: env
+          choices: '{{ bootstrap_controller_environment_choices }}'
+          default: '{{ bootstrap_controller_default_environment }}'
+# yamllint enable rule:line-length

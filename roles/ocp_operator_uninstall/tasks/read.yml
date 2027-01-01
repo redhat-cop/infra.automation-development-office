@@ -1,0 +1,24 @@
+---
+# Read every resource of the listed CRDs, using an API version the cluster
+# serves. Result: ocp_operator_uninstall_found, keyed by CRD name.
+- name: Uninstall | Read CRDs to find served API versions
+  ansible.builtin.include_tasks: read_apis.yml
+  vars:
+    ocp_operator_uninstall_api_crds: "{{ ocp_operator_uninstall_read_crds }}"
+
+- name: Uninstall | Read custom resources
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+  loop: "{{ ocp_operator_uninstall_apis }}"
+  loop_control:
+    label: "{{ item.crd }}"
+  register: ocp_operator_uninstall_resource_info
+
+- name: Uninstall | Group custom resources by CRD
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_found: >-
+      {{
+        ocp_operator_uninstall_resource_info.results | default([])
+        | infra.automation_development_office.ocp_uninstall_found
+      }}

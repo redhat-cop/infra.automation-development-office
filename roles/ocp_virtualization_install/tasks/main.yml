@@ -117,27 +117,6 @@
       ({{ ocp_virtualization_install_hco_name }}).
   when: (state | default('present')) == 'present'
 
-- name: OpenShift Virtualization | Delete HyperConverged
-  kubernetes.core.k8s:
-    state: absent
-    api_version: hco.kubevirt.io/v1beta1
-    kind: HyperConverged
-    name: "{{ ocp_virtualization_install_hco_name }}"
-    namespace: "{{ ocp_virtualization_install_namespace }}"
-    wait: "{{ ocp_virtualization_install_hco_delete_wait | default(true) | bool }}"
-    wait_timeout: "{{ ocp_virtualization_install_hco_delete_wait_timeout | default(120) | int }}"
-  when: (state | default('present')) == 'absent'
-  failed_when: false
-
-- name: OpenShift Virtualization | Confirm HyperConverged gone
-  kubernetes.core.k8s_info:
-    api_version: hco.kubevirt.io/v1beta1
-    kind: HyperConverged
-    name: "{{ ocp_virtualization_install_hco_name }}"
-    namespace: "{{ ocp_virtualization_install_namespace }}"
-  register: ocp_virtualization_install_hco_gone
-  until: (ocp_virtualization_install_hco_gone.resources | default([]) | length) == 0
-  retries: "{{ ocp_virtualization_install_hco_delete_retries | default(24) | int }}"
-  delay: "{{ ocp_virtualization_install_hco_delete_delay | default(10) | int }}"
-  failed_when: false
+- name: OpenShift Virtualization | Uninstall
+  ansible.builtin.include_tasks: absent.yml
   when: (state | default('present')) == 'absent'

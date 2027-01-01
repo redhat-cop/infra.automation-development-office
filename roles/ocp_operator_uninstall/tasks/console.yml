@@ -1,0 +1,35 @@
+---
+- name: Uninstall | Read the console configuration
+  kubernetes.core.k8s_info:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+  register: ocp_operator_uninstall_console
+
+- name: Uninstall | List console plug-ins
+  kubernetes.core.k8s_info:
+    api_version: console.openshift.io/v1
+    kind: ConsolePlugin
+  register: ocp_operator_uninstall_plugins
+
+- name: Uninstall | Prepare the console plug-in change
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_console_patch: >-
+      {{
+        {
+          'console': ocp_operator_uninstall_console,
+          'plugins': ocp_operator_uninstall_plugins,
+          'remove': ocp_operator_uninstall_console_plugins
+        } | infra.automation_development_office.ocp_uninstall_console_patch
+      }}
+  when: ocp_operator_uninstall_plugins.api_found | default(true)
+
+- name: Uninstall | Drop removed plug-ins from the console configuration
+  kubernetes.core.k8s_json_patch:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+    patch: "{{ ocp_operator_uninstall_console_patch }}"
+  when:
+    - ocp_operator_uninstall_plugins.api_found | default(true)
+    - ocp_operator_uninstall_console_patch | length > 0

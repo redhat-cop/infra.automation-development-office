@@ -3,6 +3,12 @@
   ansible.builtin.import_tasks: create_operatorgroup.yml
   when: (state | default('present')) == "present"
 
+# Older ACM and OpenShift Virtualization playbooks call this role after
+# ocp_operator_uninstall has already handled the OperatorGroup.
 - name: Deleting openshift_tools_operator_groups
   ansible.builtin.import_tasks: delete_operatorgroup.yml
-  when: (state | default('present')) == "absent"
+  when:
+    - (state | default('present')) == "absent"
+    - >-
+      (name_space | default(''))
+      not in (ocp_operator_uninstall_handled_namespaces | default([]))

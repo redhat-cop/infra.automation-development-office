@@ -1,0 +1,89 @@
+---
+# yamllint disable rule:line-length
+# Steps planned by cleanup_hub.yml. Every delete waits for normal cleanup.
+
+# A webhook left by an earlier partial uninstall can reject delete requests.
+- name: OpenShift ACM | Remove stale webhooks before deleting
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: webhooks.yml
+  when: ocp_operator_uninstall_webhook_namespaces | length > 0
+
+- name: OpenShift ACM | Remove discovery, infrastructure, and observability resources
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: "{{ ocp_acm_uninstall.before_hub }}"
+
+- name: OpenShift ACM | Turn off the local policy add-on
+  ansible.builtin.include_tasks: stop_policy_addon.yml
+  when:
+    - ocp_acm_uninstall.policy_addon | length > 0
+    - not ansible_check_mode
+
+- name: OpenShift ACM | Remove MultiClusterHub
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: "{{ ocp_acm_uninstall.hub }}"
+
+# MultiClusterHub normally removes these itself.
+- name: OpenShift ACM | Remove a leftover MultiClusterEngine created by this hub
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: "{{ ocp_acm_uninstall.engine }}"
+    ocp_operator_uninstall_watch_namespace: "{{ ocp_acm_uninstall.engine_namespace }}"
+
+- name: OpenShift ACM | Remove a leftover local cluster and ClusterManager
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: "{{ ocp_acm_uninstall.after_engine }}"
+    ocp_operator_uninstall_watch_namespace: "{{ ocp_acm_uninstall.engine_namespace }}"
+
+- name: OpenShift ACM | Remove a leftover multicluster engine operator created by this hub
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+  vars:
+    ocp_operator_uninstall_owned_crds:
+      - multiclusterengines.multicluster.openshift.io
+    ocp_operator_uninstall_packages:
+      - multicluster-engine
+    ocp_operator_uninstall_csv_names:
+      - multicluster-engine
+    ocp_operator_uninstall_namespace: "{{ ocp_acm_uninstall.engine_namespace }}"
+    ocp_operator_uninstall_watch_namespace: "{{ ocp_acm_uninstall.engine_namespace }}"
+    ocp_operator_uninstall_webhook_namespaces: []
+    ocp_operator_uninstall_keep_secret_selectors: "{{ ocp_acm_absent_keep_secret_selectors }}"
+    ocp_operator_uninstall_remove_namespace: >-
+      {{
+        (ocp_acm_absent_remove_namespace | bool)
+        and ocp_acm_uninstall.engine_namespace != ocp_acm_uninstall.namespace
+      }}
+  when: ocp_acm_uninstall.remove_engine_operator | bool
+
+- name: OpenShift ACM | Remove the ACM operator
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+  vars:
+    ocp_operator_uninstall_remove_namespace: "{{ ocp_acm_absent_remove_namespace }}"
+    ocp_operator_uninstall_keep_secret_selectors: "{{ ocp_acm_absent_keep_secret_selectors }}"
+    ocp_operator_uninstall_console_plugins: "{{ ocp_acm_console_plugins }}"
+  when: ocp_acm_cleanup_operator | default(false) | bool
+
+- name: OpenShift ACM | Remove stale webhooks left after the hub
+  ansible.builtin.include_role:
+    name: infra.automation_development_office.ocp_operator_uninstall
+    tasks_from: webhooks.yml
+  when:
+    - not (ocp_acm_cleanup_operator | default(false) | bool)
+    - ocp_operator_uninstall_webhook_namespaces | length > 0
+
+- name: OpenShift ACM | Uninstall complete
+  ansible.builtin.debug:
+    msg: "ACM uninstall finished ({{ ocp_acm_cleanup_reason | default('absent') }})."

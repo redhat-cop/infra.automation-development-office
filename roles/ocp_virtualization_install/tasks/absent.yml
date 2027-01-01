@@ -1,0 +1,121 @@
+---
+# yamllint disable rule:line-length
+# Uninstall OpenShift Virtualization in the supported order: confirm no VMs or
+# user data exist, delete HyperConverged, wait for its components, then remove
+# the Subscription, CSV, empty namespace, and empty CRDs.
+- name: OpenShift Virtualization | Remove OpenShift Virtualization
+  vars:
+    ocp_operator_uninstall_owned_crds:
+      - hyperconvergeds.hco.kubevirt.io
+    ocp_operator_uninstall_packages: >-
+      {{ (ocp_virtualization_install_operator_packages + [operator_name | default('')]) | unique }}
+    ocp_operator_uninstall_csv_names: "{{ ocp_virtualization_install_csv_names }}"
+    ocp_operator_uninstall_namespace: "{{ ocp_virtualization_install_namespace }}"
+    ocp_operator_uninstall_retries: "{{ ocp_virtualization_install_hco_delete_retries }}"
+    ocp_operator_uninstall_delay: "{{ ocp_virtualization_install_hco_delete_delay }}"
+    ocp_operator_uninstall_related_crds:
+      - kubevirts.kubevirt.io
+      - cdis.cdi.kubevirt.io
+      - ssps.ssp.kubevirt.io
+      - networkaddonsconfigs.networkaddonsoperator.network.kubevirt.io
+      - migcontrollers.migrations.kubevirt.io
+      - aaqs.aaq.kubevirt.io
+      - dataimportcrons.cdi.kubevirt.io
+    ocp_operator_uninstall_hint: >-
+      Read the hco-operator logs and check for remaining virtual machines with
+      'oc get virtualmachines,virtualmachineinstances -A'. For a longer wait,
+      raise ocp_virtualization_install_hco_delete_retries.
+  block:
+    - name: OpenShift Virtualization | Find the installed operator
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operator_uninstall
+        tasks_from: discover.yml
+
+    - name: OpenShift Virtualization | Read virtualization resources
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operator_uninstall
+        tasks_from: read.yml
+      vars:
+        ocp_operator_uninstall_read_crds: >-
+          {{
+            ocp_operator_uninstall_owned_crds + ocp_operator_uninstall_related_crds + [
+              'virtualmachines.kubevirt.io',
+              'virtualmachineinstances.kubevirt.io',
+              'virtualmachinepools.pool.kubevirt.io',
+              'virtualmachinesnapshots.snapshot.kubevirt.io',
+              'virtualmachinerestores.snapshot.kubevirt.io',
+              'virtualmachineexports.export.kubevirt.io',
+              'virtualmachineclones.clone.kubevirt.io',
+              'hostpathprovisioners.hostpathprovisioner.kubevirt.io',
+              'datavolumes.cdi.kubevirt.io',
+              'datasources.cdi.kubevirt.io'
+            ]
+          }}
+
+    - name: OpenShift Virtualization | Find the default image namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        label_selectors:
+          - app.kubernetes.io/managed-by=ssp-operator
+      register: ocp_virtualization_install_image_namespaces
+
+    - name: OpenShift Virtualization | Read volume claims
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: PersistentVolumeClaim
+      register: ocp_virtualization_install_claims
+
+    - name: OpenShift Virtualization | Read volume snapshots
+      kubernetes.core.k8s_info:
+        api_version: snapshot.storage.k8s.io/v1
+        kind: VolumeSnapshot
+      register: ocp_virtualization_install_snapshots
+
+    - name: OpenShift Virtualization | Plan the uninstall
+      ansible.builtin.set_fact:
+        ocp_virtualization_install_uninstall: >-
+          {{
+            {
+              'found': ocp_operator_uninstall_found,
+              'operator': ocp_operator_uninstall_operator,
+              'image_namespaces': ocp_virtualization_install_image_namespaces,
+              'claims': ocp_virtualization_install_claims,
+              'snapshots': ocp_virtualization_install_snapshots
+            } | infra.automation_development_office.ocp_virt_uninstall_plan
+          }}
+
+    - name: OpenShift Virtualization | Stop before removing anything when uninstall is unsafe
+      ansible.builtin.fail:
+        msg: "{{ ocp_virtualization_install_uninstall.error }}"
+      when: ocp_virtualization_install_uninstall.error | length > 0
+
+    - name: OpenShift Virtualization | Remove HyperConverged and wait for its components
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operator_uninstall
+        tasks_from: delete.yml
+      vars:
+        ocp_operator_uninstall_targets: >-
+          {{
+            ocp_virtualization_install_uninstall.hco
+            + ocp_virtualization_install_uninstall.components
+          }}
+        ocp_operator_uninstall_watch_namespace: "{{ ocp_virtualization_install_uninstall.namespace }}"
+
+    - name: OpenShift Virtualization | Remove the operator
+      ansible.builtin.include_role:
+        name: infra.automation_development_office.ocp_operator_uninstall
+      vars:
+        ocp_operator_uninstall_remove_namespace: "{{ ocp_virtualization_install_remove_namespace }}"
+        ocp_operator_uninstall_remove_crds: "{{ ocp_virtualization_install_remove_crds }}"
+        ocp_operator_uninstall_console_plugins: "{{ ocp_virtualization_install_console_plugins }}"
+        ocp_operator_uninstall_webhook_labels:
+          app.kubernetes.io/part-of: hyperconverged-cluster
+        ocp_operator_uninstall_webhook_namespaces:
+          - "{{ ocp_virtualization_install_uninstall.namespace }}"
+          - "{{ ocp_operator_uninstall_operator.namespace }}"
+      when: ocp_virtualization_install_remove_operator | bool
+
+    - name: OpenShift Virtualization | Uninstall complete
+      ansible.builtin.debug:
+        msg: OpenShift Virtualization uninstall finished.

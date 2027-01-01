@@ -1,0 +1,47 @@
+---
+# Remove webhooks and APIServices of this operator whose Service is gone.
+# A failed read stops the run, so an API error never looks like a missing
+# Service.
+- name: Uninstall | List mutating webhooks
+  kubernetes.core.k8s_info:
+    api_version: admissionregistration.k8s.io/v1
+    kind: MutatingWebhookConfiguration
+  register: ocp_operator_uninstall_mutating
+
+- name: Uninstall | List validating webhooks
+  kubernetes.core.k8s_info:
+    api_version: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+  register: ocp_operator_uninstall_validating
+
+- name: Uninstall | List APIServices
+  kubernetes.core.k8s_info:
+    api_version: apiregistration.k8s.io/v1
+    kind: APIService
+  register: ocp_operator_uninstall_apiservices
+
+- name: Uninstall | List Services in the operator namespaces
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Service
+    namespace: "{{ item }}"
+  loop: "{{ ocp_operator_uninstall_webhook_namespaces | unique }}"
+  register: ocp_operator_uninstall_services
+
+- name: Uninstall | Remove stale webhooks
+  ansible.builtin.include_tasks: delete.yml
+  vars:
+    ocp_operator_uninstall_targets: >-
+      {{
+        {
+          'names': ocp_operator_uninstall_webhook_names,
+          'labels': ocp_operator_uninstall_webhook_labels,
+          'csv_names': ocp_operator_uninstall_csv_names,
+          'namespaces': ocp_operator_uninstall_webhook_namespaces,
+          'mutating': ocp_operator_uninstall_mutating.resources,
+          'validating': ocp_operator_uninstall_validating.resources,
+          'apiservices': ocp_operator_uninstall_apiservices.resources,
+          'services': ocp_operator_uninstall_services.results | default([])
+                      | map(attribute='resources') | flatten
+        } | infra.automation_development_office.ocp_uninstall_stale_webhooks
+      }}

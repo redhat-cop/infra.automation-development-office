@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+---
+# Configure registered ConsolePlugin resources on the existing OpenShift
+# console. This role does not install operators and does not create a console.
+
+- name: OpenShift console plug-ins | Normalize enable and disable lists
+  ansible.builtin.set_fact:
+    ocp_console_plugins_enable_normalized: >-
+      {{
+        ocp_console_plugins_enable
+        | default([])
+        | map('string')
+        | map('trim')
+        | reject('equalto', '')
+        | unique
+        | list
+      }}
+    ocp_console_plugins_disable_normalized: >-
+      {{
+        ocp_console_plugins_disable
+        | default([])
+        | map('string')
+        | map('trim')
+        | reject('equalto', '')
+        | unique
+        | list
+      }}
+  changed_when: false
+
+- name: OpenShift console plug-ins | Refuse enable and disable overlap
+  ansible.builtin.assert:
+    that:
+      - >-
+        (
+          ocp_console_plugins_enable_normalized
+          | intersect(ocp_console_plugins_disable_normalized)
+          | length
+        ) == 0
+    fail_msg: >-
+      Console plug-in names cannot be in both enable and disable lists:
+      {{
+        ocp_console_plugins_enable_normalized
+        | intersect(ocp_console_plugins_disable_normalized)
+      }}.
+
+- name: OpenShift console plug-ins | Read registered ConsolePlugin resources
+  kubernetes.core.k8s_info:
+    api_version: console.openshift.io/v1
+    kind: ConsolePlugin
+  register: ocp_console_plugins_registered
+  changed_when: false
+
+- name: OpenShift console plug-ins | Record registered plug-in names
+  ansible.builtin.set_fact:
+    ocp_console_plugins_registered_names: >-
+      {{
+        ocp_console_plugins_registered.resources
+        | default([])
+        | map(attribute='metadata.name')
+        | list
+      }}
+  changed_when: false
+
+- name: OpenShift console plug-ins | Require every plug-in selected to enable
+  ansible.builtin.assert:
+    that:
+      - item in ocp_console_plugins_registered_names
+    fail_msg: >-
+      ConsolePlugin '{{ item }}' is not registered on this cluster.
+      Install the operator that provides the plug-in, then re-run.
+      This role does not install operators.
+  loop: "{{ ocp_console_plugins_enable_normalized }}"
+  when: ocp_console_plugins_enable_normalized | length > 0
+
+- name: OpenShift console plug-ins | Read cluster Console operator
+  kubernetes.core.k8s_info:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+  register: ocp_console_plugins_console
+  changed_when: false
+
+- name: OpenShift console plug-ins | Require the cluster Console operator
+  ansible.builtin.assert:
+    that:
+      - ocp_console_plugins_console.resources | default([]) | length > 0
+    fail_msg: >-
+      consoles.operator.openshift.io/cluster was not found.
+      This role configures the existing OpenShift console. It does not
+      deploy a console.
+
+- name: OpenShift console plug-ins | Record currently enabled plug-ins
+  ansible.builtin.set_fact:
+    ocp_console_plugins_current: >-
+      {{
+        ocp_console_plugins_console.resources[0].spec.plugins
+        | default([])
+        | list
+      }}
+  changed_when: false
+
+- name: OpenShift console plug-ins | Build the desired enabled list
+  ansible.builtin.set_fact:
+    ocp_console_plugins_desired: >-
+      {{
+        (
+          (
+            ocp_console_plugins_current
+            + ocp_console_plugins_enable_normalized
+          )
+          | unique
+          | difference(ocp_console_plugins_disable_normalized)
+        )
+        | list
+      }}
+  changed_when: false
+
+- name: OpenShift console plug-ins | Patch Console operator plug-ins
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: operator.openshift.io/v1
+      kind: Console
+      metadata:
+        name: cluster
+      spec:
+        plugins: "{{ ocp_console_plugins_desired }}"
+  when: >-
+    (ocp_console_plugins_desired | sort)
+    != (ocp_console_plugins_current | sort)
+
+- name: OpenShift console plug-ins | Report the resulting enabled list
+  ansible.builtin.debug:
+    msg: >-
+      Console plug-ins enabled: {{ ocp_console_plugins_desired }}.
+      Enabled this run: {{ ocp_console_plugins_enable_normalized }}.
+      Disabled this run: {{ ocp_console_plugins_disable_normalized }}.
+      Unlisted plug-ins were left unchanged.

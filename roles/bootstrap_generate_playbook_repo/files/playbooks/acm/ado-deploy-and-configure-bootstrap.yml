@@ -1,8 +1,6 @@
 ---
 # yamllint disable rule:line-length
-# ACM install/uninstall. Absent order matters: tear down MultiClusterHub /
-# MCE / ClusterManager and the Subscription before OperatorGroup + namespace,
-# otherwise OLM/hub controllers can recreate the OG and fail ocp_operatorgroups.
+# ACM install/uninstall.
 - name: ADO | Deploy and Configure ACM
   hosts: localhost
   gather_facts: false
@@ -59,24 +57,8 @@
         name: infra.automation_development_office.ocp_wait_pods
       when: (state | default('present')) == 'present'
 
-    # ----- absent: hub CRs → subscription → OG → namespace -----
-    - name: ADO | Remove MultiClusterHub / MCE / ClusterManager
+    # ----- absent: hub resources in dependency order, then the operator -----
+    - name: ADO | Uninstall ACM
       ansible.builtin.include_role:
         name: infra.automation_development_office.ocp_acm
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Unsubscribe ACM operator
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_operator_subscription
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Delete ACM OperatorGroup
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_operatorgroups
-      # operatorgroup from resolve_component — avoid self-referential vars.
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Delete ACM namespace
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_namespace
       when: (state | default('present')) == 'absent'

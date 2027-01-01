@@ -1,0 +1,18 @@
+---
+bugfixes:
+  - >-
+    ocp_acm - Uninstall now deletes hub resources in dependency order and waits
+    for operator-managed cleanup. Finalizers are never removed. A stuck delete
+    fails with remaining finalizers and inspection commands. External S3
+    buckets, observability credentials, and user workload monitoring are left
+    in place.
+  - >-
+    ocp_virtualization_install - Uninstall discovers the installed Subscription
+    and CSV from the HyperConverged CRD instead of a hardcoded operator name,
+    follows the supported HyperConverged then operator removal sequence, and
+    refuses to run while virtual machines or persistent data exist.
+minor_changes:
+  - >-
+    ocp_operator_uninstall - Added a shared role that discovers an installed
+    OLM operator, waits for normal deletion, and reports stuck resources
+    without changing finalizers.

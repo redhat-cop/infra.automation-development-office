@@ -48,6 +48,10 @@ Automation Development Office
 Create runs only when the VM is missing. An existing VirtualMachine is left
 unchanged.
 
+Bulk provisioning uses `playbooks/provision/ado-provision-openshift-virt-vms-bootstrap.yml`.
+That playbook loops this role once per VM in `openshift_virt_bulk.vms`. It does
+not change how a single VM is created.
+
 ## 🚀 Role Usage
 
 ```yaml

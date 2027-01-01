@@ -1,7 +1,10 @@
 ---
-# Thorough uninstall path for MultiClusterHub and related hub objects.
-- name: OpenShift ACM | Absent cleanup
+# Uninstall ACM: hub resources first, then the operator.
+- name: OpenShift ACM | Uninstall ACM
   ansible.builtin.include_tasks: cleanup_hub.yml
   vars:
     ocp_acm_cleanup_reason: absent
-    ocp_acm_heal_stuck_uninstall: true
+    ocp_acm_cleanup_operator: "{{ ocp_acm_absent_remove_operator | bool }}"
+
+- name: OpenShift ACM | Report what the uninstall kept
+  ansible.builtin.include_tasks: uninstall_report.yml

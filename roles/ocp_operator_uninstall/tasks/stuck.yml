@@ -1,0 +1,62 @@
+---
+# Collect diagnostics for a resource that is still present, then stop.
+# These reads are best effort so that the explanation is always shown.
+- name: Uninstall | Choose the namespace to inspect
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_stuck_namespace: >-
+      {{
+        ocp_operator_uninstall_watch_namespace
+        | default(ocp_operator_uninstall_target.namespace, true)
+        | default(ocp_operator_uninstall_namespace, true)
+        | default('default', true)
+      }}
+
+- name: Uninstall | Read related CRDs
+  ansible.builtin.include_tasks: read_apis.yml
+  vars:
+    ocp_operator_uninstall_api_crds: "{{ ocp_operator_uninstall_related_crds }}"
+
+- name: Uninstall | Read related resources
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+  loop: "{{ ocp_operator_uninstall_apis }}"
+  loop_control:
+    label: "{{ item.crd }}"
+  register: ocp_operator_uninstall_related
+  failed_when: false
+
+- name: Uninstall | Read deployments in the operator namespace
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ ocp_operator_uninstall_stuck_namespace }}"
+  register: ocp_operator_uninstall_stuck_deployments
+  failed_when: false
+
+- name: Uninstall | Read warning events in the operator namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Event
+    namespace: "{{ ocp_operator_uninstall_stuck_namespace }}"
+    field_selectors:
+      - type=Warning
+  register: ocp_operator_uninstall_stuck_events
+  failed_when: false
+
+- name: Uninstall | Stop because the resource was not removed
+  ansible.builtin.fail:
+    msg: >-
+      {{
+        {
+          'target': ocp_operator_uninstall_target,
+          'read': ocp_operator_uninstall_after,
+          'waited': (ocp_operator_uninstall_retries | int)
+                    * (ocp_operator_uninstall_delay | int),
+          'related': ocp_operator_uninstall_related.results | default([]),
+          'deployments': ocp_operator_uninstall_stuck_deployments,
+          'events': ocp_operator_uninstall_stuck_events,
+          'namespace': ocp_operator_uninstall_stuck_namespace,
+          'hint': ocp_operator_uninstall_hint
+        } | infra.automation_development_office.ocp_uninstall_stuck
+      }}

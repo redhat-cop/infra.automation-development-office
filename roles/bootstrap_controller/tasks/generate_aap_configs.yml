@@ -219,6 +219,9 @@
         - ado-openshift-update-default-ingress-cert-bootstrap.jt.yml
 
       console:
+        - ado-console-plugins-configure-bootstrap.jt.yml
+
+      console_banner:
         - ado-console-configure-bootstrap.jt.yml
 
       devspaces:
@@ -396,6 +399,7 @@
       openshift_virt:
         - ado-provision-openshift-virt-vm-bootstrap.jt.yml
         - ado-create-vm-self-service-bootstrap.jt.yml
+        - ado-provision-openshift-virt-vms-bootstrap.jt.yml
 
       minio:
         - ado-minio-deploy-and-configure-bootstrap.jt.yml
@@ -700,6 +704,23 @@
     if self_service_jt in selected and not ss_ready:
         print("Skipping " + self_service_jt + ": no enabled openshift_virt self-service policy")
         selected = [name for name in selected if name != self_service_jt]
+
+    virt_opts_loaded = json.loads({{ (
+        (bootstrap_controller_virt_vars | default({})).openshift_virt_selected_options
+        | default(['single_vm'])
+      ) | to_json | to_json }})
+    virt_opts = [str(v) for v in (virt_opts_loaded or ['single_vm']) if str(v).strip()]
+    if not virt_opts:
+        virt_opts = ['single_vm']
+    single_jt = "ado-provision-openshift-virt-vm-bootstrap.jt.yml"
+    bulk_jt = "ado-provision-openshift-virt-vms-bootstrap.jt.yml"
+    if single_jt in selected and "single_vm" not in virt_opts:
+        print("Skipping " + single_jt + ": Single VM is not selected")
+        selected = [name for name in selected if name != single_jt]
+        selected = [name for name in selected if name != self_service_jt]
+    if bulk_jt in selected and "bulk_vm" not in virt_opts:
+        print("Skipping " + bulk_jt + ": Bulk VM Provisioning is not selected")
+        selected = [name for name in selected if name != bulk_jt]
 
     virt_static_ip = ""
     try:

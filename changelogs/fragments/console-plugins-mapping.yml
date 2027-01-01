@@ -1,0 +1,11 @@
+---
+bugfixes:
+  - >-
+    console - Console plugins now generate ADO | Configure Console Plugins and
+    the ocp_console_plugins role. Console Banner keeps ADO | Configure Console
+    Banner and no longer shares the console component key.
+minor_changes:
+  - >-
+    ocp_console_plugins - Enable or disable registered ConsolePlugin resources
+    on the existing OpenShift console. Unlisted plug-ins stay unchanged. The
+    role does not install operators.

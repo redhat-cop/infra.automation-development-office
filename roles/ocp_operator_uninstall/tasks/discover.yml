@@ -1,0 +1,56 @@
+---
+# Find the installed Subscription and CSV.
+# Result: ocp_operator_uninstall_operator.
+- name: Uninstall | Require an operator identity
+  ansible.builtin.assert:
+    that:
+      - ocp_operator_uninstall_owned_crds | length > 0
+      - ocp_operator_uninstall_namespace | length > 0
+    fail_msg: >-
+      Set ocp_operator_uninstall_owned_crds and
+      ocp_operator_uninstall_namespace before removing an operator.
+    quiet: true
+
+- name: Uninstall | List Subscriptions
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+  register: ocp_operator_uninstall_subscriptions
+
+- name: Uninstall | List ClusterServiceVersions
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    label_selectors:
+      - "!olm.copiedFrom"
+  register: ocp_operator_uninstall_csvs
+
+- name: Uninstall | List InstallPlans
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: InstallPlan
+  register: ocp_operator_uninstall_installplans
+
+- name: Uninstall | Identify the installed operator
+  ansible.builtin.set_fact:
+    ocp_operator_uninstall_operator: >-
+      {{
+        {
+          'crds': ocp_operator_uninstall_owned_crds,
+          'packages': ocp_operator_uninstall_packages,
+          'csv_names': ocp_operator_uninstall_csv_names,
+          'namespace': ocp_operator_uninstall_namespace,
+          'subscriptions': ocp_operator_uninstall_subscriptions.resources,
+          'csvs': ocp_operator_uninstall_csvs.resources,
+          'installplans': ocp_operator_uninstall_installplans.resources
+        } | infra.automation_development_office.ocp_uninstall_operator
+      }}
+
+- name: Uninstall | Stop when the operator is ambiguous
+  ansible.builtin.fail:
+    msg: "{{ ocp_operator_uninstall_operator.error }}"
+  when: not ocp_operator_uninstall_operator.ok
+
+- name: Uninstall | Show the installed operator
+  ansible.builtin.debug:
+    msg: "{{ ocp_operator_uninstall_operator.summary }}"

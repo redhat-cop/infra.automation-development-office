@@ -4,12 +4,14 @@
   gather_facts: false
   vars:
     component: console_banner
+    ado_group_vars_dir: >-
+      {{ playbook_dir }}/../../group_vars/all/{{ env }}
   vars_files:
-    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/infra_config_vars.yml"
-    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_openshift.yml"
-    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vars_openshift.yml"
-    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vault_console.yml"
-    - "{{ playbook_dir }}/../../group_vars/all/{{ env }}/vars_console.yml"
+    - "{{ ado_group_vars_dir }}/infra_config_vars.yml"
+    - "{{ ado_group_vars_dir }}/vault_openshift.yml"
+    - "{{ ado_group_vars_dir }}/vars_openshift.yml"
+    - "{{ ado_group_vars_dir }}/vault_console_banner.yml"
+    - "{{ ado_group_vars_dir }}/vars_console_banner.yml"
   environment:
     K8S_AUTH_HOST: '{{ host | default(api_host) }}'
     K8S_AUTH_API_KEY: '{{ token }}'

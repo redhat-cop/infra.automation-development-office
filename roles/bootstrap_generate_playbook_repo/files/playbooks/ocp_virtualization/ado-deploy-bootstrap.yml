@@ -1,7 +1,6 @@
 ---
 # yamllint disable rule:line-length
-# Reorder virt uninstall similarly when HyperConverged absent is added.
-# For now mirror ACM: subscription/OG before namespace on absent; present unchanged.
+# OpenShift Virtualization install/uninstall.
 - name: ADO | Deploy OpenShift Virtualization Operator
   hosts: localhost
   gather_facts: false
@@ -50,23 +49,8 @@
         name: infra.automation_development_office.ocp_virtualization_install
       when: (state | default('present')) == 'present'
 
-    # ----- absent: HCO → subscription → OG → namespace -----
-    - name: ADO | Remove HyperConverged
+    # ----- absent: HyperConverged, then the installed operator -----
+    - name: ADO | Uninstall OpenShift Virtualization
       ansible.builtin.include_role:
         name: infra.automation_development_office.ocp_virtualization_install
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Unsubscribe OpenShift Virtualization operator
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_operator_subscription
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Delete OpenShift Virtualization OperatorGroup
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_operatorgroups
-      when: (state | default('present')) == 'absent'
-
-    - name: ADO | Delete OpenShift Virtualization namespace
-      ansible.builtin.include_role:
-        name: infra.automation_development_office.ocp_namespace
       when: (state | default('present')) == 'absent'

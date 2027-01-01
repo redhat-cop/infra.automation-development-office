@@ -1,0 +1,6 @@
+---
+minor_changes:
+  - >-
+    openshift_virt - Added bulk VM provisioning. The generated playbook and job
+    template loop the existing ocp_virtualization role over a reviewed VM list.
+    Single VM provisioning and the Self Service template are unchanged.

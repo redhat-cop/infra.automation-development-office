@@ -10,35 +10,65 @@ ocp_acm_availability_config: High
 ocp_acm_mch_retries: 90
 ocp_acm_mch_delay: 20
 
-# Stuck Uninstalling / deleting: wait then clear known ACM finalizers.
-# Keep this short — stale webhooks are cleared first; long waits hide that bug.
-ocp_acm_uninstall_retries: 36
-ocp_acm_uninstall_delay: 5
+# How long to wait for each resource to finish normal cleanup during uninstall
+# (20 minutes by default). ADO never removes finalizers.
+ocp_acm_uninstall_retries: 120
+ocp_acm_uninstall_delay: 10
 # On present: if MCH/MCE is Uninstalling, finish that uninstall first (default).
 ocp_acm_heal_stuck_uninstall: true
 # On present: detect leftovers, message, and clean before ADO hub resources.
 ocp_acm_prep_for_ado_resources: true
-# When observability is enabled, delete existing MultiClusterObservability first.
+# When observability is enabled, delete existing
+# MultiClusterObservability first.
 ocp_acm_observability_reset_mco: false
 # Optional: set when generating/applying ADO ACM policies (message only).
 ocp_acm_policy_enabled: false
-# On absent: also remove MCE, ClusterManager, and local-cluster ManagedCluster.
+# On absent: also remove a leftover MultiClusterEngine that this hub created,
+# and a leftover ClusterManager or local-cluster ManagedCluster.
 ocp_acm_absent_cleanup_mce: true
 ocp_acm_absent_cleanup_clustermanager: true
 ocp_acm_absent_cleanup_local_cluster: true
-# Remove known ACM validating webhooks when their backing Service is gone.
+# On absent: remove the ACM operator after the hub is gone. The namespace is
+# removed only when it holds no other operators, workloads, storage, or
+# credentials.
+ocp_acm_absent_remove_operator: true
+ocp_acm_absent_remove_namespace: true
+# AgentServiceConfig holds infrastructure operator data. By default its
+# presence stops the uninstall.
+ocp_acm_absent_remove_agent_service: false
+# Turn off the local policy add-on before deleting MultiClusterHub, while the
+# controllers that finish its cleanup are still running.
+ocp_acm_absent_stop_policy_addon: true
+ocp_acm_absent_policy_addon_retries: 12
+# OLM package names. The installed CSV is found by the CRD it owns.
+ocp_acm_operator_packages:
+  - advanced-cluster-management
+# Label selectors of credential Secrets that keep the hub namespace in place.
+ocp_acm_absent_keep_secret_selectors:
+  - cluster.open-cluster-management.io/type
+  - cluster.open-cluster-management.io/backup
+# Remove known ACM webhooks when their backing Service is gone.
 ocp_acm_cleanup_stale_webhooks: true
 ocp_acm_stale_validating_webhooks:
   - discovery.open-cluster-management.io
   - multiclusterengines.multicluster.openshift.io
   - multiclusterhub-operator-validating-webhook
-# On hub cleanup (absent / stuck-uninstall heal): always delete this webhook
-# so MCH DELETE is not blocked when the operator Service is already gone.
-ocp_acm_force_remove_mch_webhook: true
-ocp_acm_mch_validating_webhook: multiclusterhub-operator-validating-webhook
-# After delete+finalizer clear, require MCH/MCE fully gone (no soft-skip).
-ocp_acm_mch_gone_retries: 60
-ocp_acm_mch_gone_delay: 5
+# Additional webhooks and APIServices from the upstream ACM cleanup procedure.
+ocp_acm_uninstall_webhooks:
+  - application-webhook-validator
+  - channels.apps.open.cluster.management.webhook.validator
+  - hypershift.openshift.io
+  - managedclustermutators.admission.cluster.open-cluster-management.io
+  - managedclustersetbindingvalidators.admission.cluster.open-cluster-management.io
+  - managedclustervalidators.admission.cluster.open-cluster-management.io
+  - manifestworkvalidators.admission.work.open-cluster-management.io
+  - multicluster-observability-operator
+  - ocm-mutating-webhook
+  - ocm-validating-webhook
+  - propagator-webhook-validating-configuration
+  - submariner-addon-broker-validator
+  - v1.admission.cluster.open-cluster-management.io
+  - v1.admission.work.open-cluster-management.io
 
 # Ensure MCH console component stays enabled (Fleet Management plug-in source).
 ocp_acm_enable_console_component: true

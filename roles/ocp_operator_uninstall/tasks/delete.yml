@@ -1,0 +1,10 @@
+---
+# Delete each target in order and wait until it is gone before the next one.
+- name: Uninstall | Remove resources in order
+  ansible.builtin.include_tasks: delete_one.yml
+  loop: "{{ ocp_operator_uninstall_targets }}"
+  loop_control:
+    loop_var: ocp_operator_uninstall_target
+    label: >-
+      {{ ocp_operator_uninstall_target.kind }}
+      {{ ocp_operator_uninstall_target.name }}

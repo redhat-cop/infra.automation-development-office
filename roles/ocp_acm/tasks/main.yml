@@ -1,5 +1,6 @@
 ---
-# Create MultiClusterHub (present) or thoroughly remove ACM hub pieces (absent).
+# Create MultiClusterHub (present) or uninstall ACM in
+# dependency order (absent).
 - name: OpenShift ACM | Normalize namespace and names
   ansible.builtin.set_fact:
     ocp_acm_namespace: >-

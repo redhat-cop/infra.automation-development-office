@@ -87,3 +87,4 @@
   ansible.builtin.include_tasks: cleanup_hub.yml
   vars:
     ocp_acm_cleanup_reason: stuck-uninstall
+    ocp_acm_cleanup_operator: false

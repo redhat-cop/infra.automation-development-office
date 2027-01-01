@@ -66,7 +66,7 @@ bootstrap_generate_env_vars_components: "{{ generate_env_vars_components }}"
 # OpenShift app ids that preflight UI exposes as checkboxes.
 # component_apps.openshift entries outside this list are treated as stale
 # import leftovers and ignored for playbook/JT selection (option-derived
-# keys like console / admin_htpasswd still apply).
+# keys like console_banner / admin_htpasswd still apply).
 bootstrap_generate_env_vars_preflight_ui_openshift_apps:
   - aap
   - acs

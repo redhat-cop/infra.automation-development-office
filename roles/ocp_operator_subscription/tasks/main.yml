@@ -73,6 +73,12 @@
   ansible.builtin.import_tasks: install_operator.yml
   when: (state | default('present')) == 'present'
 
+# Older ACM and OpenShift Virtualization playbooks call this role after
+# ocp_operator_uninstall has already removed the operator.
 - name: Subscription | Uninstall path (state=absent)
   ansible.builtin.import_tasks: uninstall_operator.yml
-  when: (state | default('present')) == 'absent'
+  when:
+    - (state | default('present')) == 'absent'
+    - >-
+      ocp_operator_subscription_sub_namespace
+      not in (ocp_operator_uninstall_handled_namespaces | default([]))
